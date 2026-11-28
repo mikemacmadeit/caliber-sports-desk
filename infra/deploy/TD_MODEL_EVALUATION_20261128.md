@@ -2,7 +2,7 @@
 
 **Decision: reject both nonlinear challengers for main-pick promotion.** The newly trained challenger improved probability scores across all candidates but selected four fewer scorers on the previously unopened, provenance-verified sample: **28/52 versus 32/52**. Better whole-pool calibration did not produce better headline picks. No model was promoted, no November 28 outcomes were used, and no parameters were changed after the new results were opened.
 
-The exact machine-readable final report is tracked in [evidence/td-quality-20261128.json](evidence/td-quality-20261128.json).
+The machine-readable final report is tracked in [evidence/td-quality-20261128.json](evidence/td-quality-20261128.json). Git normalizes its line endings; the JSON content is identical to the local report, and both byte hashes are recorded below.
 
 All dates below use America/Chicago. Each ranking selects the highest probability from the original candidate universe before outcomes, activity, or prices are considered. These are counterfactual evaluations on saved pregame inputs, not claims that the challenger originally issued the picks. Scorer occurrence and sportsbook settlement have separate denominators.
 
@@ -76,7 +76,8 @@ All local artifacts are under `C:\dev\Sports bet\data\research\td-quality-202611
 | All 83 outcomes, fetched after prediction freeze | `3d4a8efbb4d009c91603836db99e0af6812d8280572cba662f0a088f15d2c3c8` |
 | Independent last-write metadata audit | `d6e4bfe0b6dcf91d790c02beb33158e5b7a6a35e45003a29155e03fe896e01d5` |
 | Preserved original 53-game report | `806752fc87fdf52de6b704a49a12efd0651486f67af0c31d10ffea514b51407a` |
-| Final 52-game report, identical to tracked evidence | `18b123d11d79c6f4bfae6144a693ff9dd861381b463a38485f3722c02be07d64` |
+| Final 52-game local report, Windows line endings | `18b123d11d79c6f4bfae6144a693ff9dd861381b463a38485f3722c02be07d64` |
+| Tracked 52-game report, Git-normalized LF bytes | `beff571303eae758249de7608fc79aa74d86668adf6596a826ff34edcee1be4e` |
 
 The full reports and plans are `probability-report.json`, `saved-hypotheses-plan-v2.json`, `fresh-saved-available26/saved-hypotheses-report.json`, `two-family-challenger/frozen-manifest.json`, and `two-family-challenger/examined-diagnostics.json`. The final result is **`two-family-challenger/unopened57-evaluation/report-provenance-verified.json`**; the original 53-game diagnostic remains `report.json` in that directory. The metadata evidence is `saved-remaining57-last-write-audit.json`. The original first-26 outcome file remains `historical-outcomes.json`; later results are in `all83-outcomes.json`. Complete per-player predictions are retained beside each report. The source file for the final evaluator is specifically `saved-source-unopened57.json`.
 
