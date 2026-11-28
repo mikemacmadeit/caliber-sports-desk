@@ -42,6 +42,16 @@ jobs:
         run: python -m pip install -c constraints.txt -e ".[dev,postgres,research]"
       - name: Migrate clean PostgreSQL
         run: python -m alembic -c infra/alembic.ini upgrade head
+      - name: Use version-matched PostgreSQL recovery tools
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pg-tools"
+          for tool in pg_dump pg_restore; do
+            printf '#!/bin/sh\nexec docker exec -i -e PGPASSWORD %s %s "$@"\n' "$PG_CONTAINER" "$tool" > "$RUNNER_TEMP/pg-tools/$tool"
+            chmod +x "$RUNNER_TEMP/pg-tools/$tool"
+          done
+          echo "$RUNNER_TEMP/pg-tools" >> "$GITHUB_PATH"
       - name: Test
         run: python -m pytest -q
   web:
@@ -55,5 +65,31 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
-      - run: node --test tests/web_contracts.cjs
+      - run: npm run test:web
       - run: npm run web:build
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: python -m pip install -c constraints.txt -e ".[dev,postgres]"
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser:build
+      - run: npm run test:browser
+      - name: Retain browser failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failures
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

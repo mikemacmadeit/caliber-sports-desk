@@ -52,7 +52,9 @@ def test_record_range_matches_every_daily_card_and_has_bounded_queries(db):
     original = {s.key:deepcopy(s.payload) for s in db.query(BoardSnapshot)}
     for league in ("all", "nfl", "fbs"):
         dates = ledger.slate_dates(db)
-        expected = {day:ledger.ledger_day(db,day,league)["rows"] for day in dates}
+        cards = {day:ledger.ledger_day(db,day,league) for day in dates}
+        expected = {day:card["rows"] if card["record_status"] == "saved_pregame" else []
+                    for day,card in cards.items()}
         db.expire_all()
         queries = []
         def counted(*args): queries.append(args[2])

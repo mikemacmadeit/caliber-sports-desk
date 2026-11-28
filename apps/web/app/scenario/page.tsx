@@ -1,5 +1,6 @@
 import { DayStrip, EmptyDay } from "@/components/DayStrip";
 import { LockedCall } from "@/components/LockedCall";
+import { PublicRecord } from "@/components/PublicRecord";
 import { PageHeader } from "@/components/PageHeader";
 import { ScenarioLab } from "@/components/ScenarioLab";
 import { apiGet, type SlateResponse } from "@/lib/api";
@@ -26,6 +27,7 @@ export default async function ScenarioPage({
         lede="Change the projected team scores for a game from this day. The official call stays put."
       />
       <DayStrip today={days.today} dates={days.dates} selected={selected} basePath="/scenario" />
+      <PublicRecord />
       {slate.games.length === 0 ? (
         <EmptyDay
           selected={selected}

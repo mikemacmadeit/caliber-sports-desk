@@ -1,4 +1,6 @@
 """Build a connected, outcome-blind football argument from saved measurements."""
+import math
+
 from spe.analytics.td_scoring_paths import LABELS
 
 
@@ -10,7 +12,24 @@ def build(row):
     selected = decision.get('selected') or {}
     p = row['forecast']['p_estimate']
     context = analysis.get('current_context') or {}
-    if path.get('status') != 'active':
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+    versioned = decision.get('version') in {'scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'}
+    selected_range = (all(number(selected.get(key)) and 0 <= selected[key] <= 1 for key in ('stress_low', 'stress_high'))
+                      and selected['stress_low'] <= selected['stress_high'])
+    detailed_path = all(number(path.get(key)) for key in ('rush_lambda', 'rec_lambda'))
+    if path.get('status') != 'active' or not detailed_path or (versioned and not selected_range):
+        evidence = selected.get('evidence') or {}
+        facts = evidence.get('facts') or []
+        if facts:
+            counter = list(dict.fromkeys((selected.get('cautions') or []) + (selected.get('qualification_blockers') or [])))
+            if versioned and not selected_range:
+                counter.append('A validated scoring scenario range is unavailable; raw path estimates are not conservative bounds for this decision.')
+            return {'thesis':f"{row['player_name']}'s research case uses recorded football evidence and the saved price.",
+                'support':[fact['text'] for fact in facts],
+                'counter':counter,
+                'paths':[], 'verdict':decision.get('reason', 'Research forecast; no approved bet is attached.')}
         return {'thesis':'The detailed scoring-path projection is unavailable for this player.',
             'support':[], 'counter':['The displayed chance comes from the existing model; missing charting has not been filled in.'],
             'paths':[], 'verdict':decision.get('reason','Scorer forecast only; a worthwhile price has not been established.')}
@@ -38,7 +57,8 @@ def build(row):
         support.append(f"The team model projects {budget['rush']:.2f} rushing and {budget['rec']:.2f} receiving touchdowns. This player's path allocation earns {rush:.2f} and {rec:.2f}, respectively; teammates and unknown replacements retain the rest.")
     if any(r['inherited_share'] > .001 for r in paths):
         counter.append('Some projected work comes from absent teammates of the same position. Half is reserved for uncertain replacements; no-inheritance and full-inheritance scenarios are also evaluated.')
-    low, high = selected.get('stress_low',path['probability_low']), selected.get('stress_high',path['probability_high'])
+    low = selected['stress_low'] if versioned else selected.get('stress_low') if selected.get('stress_low') is not None else path['probability_low']
+    high = selected['stress_high'] if versioned else selected.get('stress_high') if selected.get('stress_high') is not None else path['probability_high']
     counter.append(f"Declared workload scenarios and component disagreement span {low:.0%}–{high:.0%}; the central estimate is {p:.0%}. This is a sensitivity range, not a confidence interval.")
     if context.get('personnel_alerts'):
         counter.append('Reported quarterback, blocker or defender absences are listed below. Individual replacement quality and coverage changes are not assigned invented numerical bonuses.')

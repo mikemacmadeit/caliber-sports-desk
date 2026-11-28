@@ -64,7 +64,14 @@ export function TodayPropPicks({ league, date, gameId, market, initialCard = nul
     if (hideWhenEmpty) return null;
     return <p className="plate px-5 py-6 text-sm text-mute">No qualifying opportunity right now. A pick needs a verified price, sufficient data, and enough estimated value.</p>;
   }
+  const upcomingLocked = card.locked || source.some((pick) => pick.locked);
   return <div className="space-y-3">
+    {upcomingLocked ? (
+      <LockedCall
+        title="Upcoming calls are locked"
+        detail="Graded calls stay on this page. Subscribers see the ones that have not kicked off — $19.99 a month."
+      />
+    ) : null}
     <p className="text-sm text-mute">Today · {tally(picks)}</p>
     <div className="grid gap-3 md:grid-cols-2">{picks.map(p => <PropResultCard key={p.pick_id || `${p.game_id}-${p.market_id}-${p.player_name}`} pick={p} />)}</div>
   </div>;

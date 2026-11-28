@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { AnytimeTdRecordPanel } from "@/components/AnytimeTdRecord";
+import { PublicRecord } from "@/components/PublicRecord";
 import { AnytimeTdResearchBoard, type ResearchFinderPayload } from "@/components/AnytimeTdResearchBoard";
 import { DayStrip, EmptyDay } from "@/components/DayStrip";
 import { LeagueToggle } from "@/components/LeagueToggle";
@@ -102,6 +103,7 @@ export default async function AnytimeTdPage({
           {days ? (
             <DayStrip today={days.today} dates={days.dates} selected={selected} basePath="/anytime-td" league={league} explicitDates />
           ) : null}
+          <PublicRecord league={league} />
           {days && !days.dates.includes(selected) ? (
             <EmptyDay
               selected={selected}
@@ -134,7 +136,7 @@ export default async function AnytimeTdPage({
 
 async function SavedScorerBoard(props: Parameters<typeof AnytimeTdBoard>[0]) {
   let payload: BoardPayload | undefined;
-  try { payload = await apiGet<BoardPayload>(`/v1/anytime-td/replay?${new URLSearchParams({league: props.league, date: props.date})}`, 6000); }
+  try { payload = await apiGet<BoardPayload>(`/v1/anytime-td/replay?${new URLSearchParams({league: props.league, date: props.date, detail: "full"})}`, 20000); }
   catch { /* The client provides a retry and an explicit failure state. */ }
-  return <AnytimeTdBoard {...props} initialCalled={payload?.rows} initialUnavailable={payload?.unavailable_games} initialRefresh={payload?.refresh_status} />;
+  return <AnytimeTdBoard {...props} initialCalled={payload?.rows} initialUnavailable={payload?.unavailable_games} initialRefresh={payload?.refresh_status} initialDecisionRecord={payload?.decision_record} />;
 }

@@ -147,44 +147,6 @@ def test_ats_day_archive_keeps_started_selection(db):
     assert card["rows"][0]["record_status"] == "saved_pregame"
 
 
-def test_the_average_score_card_is_rebuilt_after_kickoff(db):
-    from spe.models.ats.board_cache import archive_days, keep_finished_spreads, load_board
-    from app.queries import kickoff_day
-
-    now = datetime.now(UTC)
-    kickoff = now - timedelta(hours=3)
-    old = {
-        "game_id": "g",
-        "kickoff_utc": kickoff.isoformat(),
-        "game_status": "final",
-        "model_version_id": "ats-slate-fbs",
-        "ats_side": "home",
-        "ats_team": "Florida",
-        "ats_line": -49.5,
-        "ats_pick_label": "Florida -49.5",
-        "ats_basis": "number",
-        "home_score": 34,
-        "away_score": 17,
-    }
-    fresh = {
-        **old,
-        "model_version_id": "ats-slate-sos-fbs",
-        "ats_side": "home",
-        "ats_line": -14.0,
-        "ats_pick_label": "Florida -14",
-        "ats_basis": "score",
-    }
-    archive_days(db, {"as_of": (now - timedelta(hours=4)).isoformat(), "rows": [old]}, now=now - timedelta(hours=4))
-    db.commit()
-    rebuilt = keep_finished_spreads({"rows": [old]}, {"rows": [fresh]})
-    assert rebuilt["rows"][0]["ats_pick_label"] == "Florida -14"
-    archive_days(db, {"as_of": now.isoformat(), "rows": [fresh]}, now=now)
-    db.commit()
-    card = load_board(db, date=kickoff_day(kickoff))
-    assert card["rows"][0]["ats_pick_label"] == "Florida -14"
-    assert card["rows"][0]["model_version_id"] == "ats-slate-sos-fbs"
-
-
 def test_compact_td_card_preserves_explanation_but_omits_feature_matrix():
     from spe.models.player_td.presentation import card_payload
     candidate = {"player_id": "p", "name": "Player", "probability": .5, "customer": {"why": "Recent goal-line work."},
@@ -243,9 +205,59 @@ def test_unconfirmed_participation_withdraws_a_grade_without_erasing_history(db)
     db.add(PublishedResult(pick_id=pick.pick_id, result="loss", actual=0, units=-1, settled_at=NOW, evidence={}))
     db.add(PublishedStat(key="g|p|rushing_yards", game_id="g", player_id="p", market_id="rushing_yards",
         actual=0, observed_at=NOW, source="espn.summary.participation_unconfirmed"))
-    db.commit(); settle(db); db.commit(); settle(db); db.commit()
+    # Remain deterministic and exercise evidence arriving beyond the recent-game window.
+    later = NOW + timedelta(days=30)
+    db.commit(); settle(db, later); db.commit(); settle(db, later); db.commit()
     assert db.query(PublishedResult).one().result == "loss"
     assert db.query(PublishedCorrection).one().result == "pending"
     result = history(db)
     assert result["rows"][0]["result"] == "pending" and result["rows"][0]["units"] is None
     assert result["summaries"][0]["accuracy"]["graded"] == 0
+    stat = db.get(PublishedStat, "g|p|rushing_yards")
+    stat.actual = 80
+    stat.source = "espn.summary:official"
+    stat.observed_at = later + timedelta(hours=1)
+    db.commit()
+    settle(db, later + timedelta(hours=2)); db.commit()
+    settle(db, later + timedelta(hours=3)); db.commit()
+    assert db.query(PublishedCorrection).count() == 2
+    assert history(db)["rows"][0]["result"] == "win"
+    assert db.query(PublishedResult).one().result == "loss"
+
+
+def test_the_average_score_card_is_rebuilt_after_kickoff(db):
+    from spe.models.ats.board_cache import archive_days, keep_finished_spreads, load_board
+    from app.queries import kickoff_day
+
+    now = datetime.now(UTC)
+    kickoff = now - timedelta(hours=3)
+    old = {
+        "game_id": "g",
+        "kickoff_utc": kickoff.isoformat(),
+        "game_status": "final",
+        "model_version_id": "ats-slate-fbs",
+        "ats_side": "home",
+        "ats_team": "Florida",
+        "ats_line": -49.5,
+        "ats_pick_label": "Florida -49.5",
+        "ats_basis": "number",
+        "home_score": 34,
+        "away_score": 17,
+    }
+    fresh = {
+        **old,
+        "model_version_id": "ats-slate-sos-fbs",
+        "ats_side": "home",
+        "ats_line": -14.0,
+        "ats_pick_label": "Florida -14",
+        "ats_basis": "score",
+    }
+    archive_days(db, {"as_of": (now - timedelta(hours=4)).isoformat(), "rows": [old]}, now=now - timedelta(hours=4))
+    db.commit()
+    rebuilt = keep_finished_spreads({"rows": [old]}, {"rows": [fresh]})
+    assert rebuilt["rows"][0]["ats_pick_label"] == "Florida -14"
+    archive_days(db, {"as_of": now.isoformat(), "rows": [fresh]}, now=now)
+    db.commit()
+    card = load_board(db, date=kickoff_day(kickoff))
+    assert card["rows"][0]["ats_pick_label"] == "Florida -14"
+    assert card["rows"][0]["model_version_id"] == "ats-slate-sos-fbs"

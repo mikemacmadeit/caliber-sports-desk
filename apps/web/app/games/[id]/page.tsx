@@ -1,5 +1,6 @@
 import { BackLink } from "@/components/BackLink";
 import { LockedCall } from "@/components/LockedCall";
+import { PublicRecord } from "@/components/PublicRecord";
 import { GameMarkets } from "@/components/GameMarkets";
 import { PickPair } from "@/components/CallCard";
 import { MarginBar } from "@/components/MarginBar";
@@ -92,10 +93,11 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
           Weather, who is out, and where the model and the price disagree. The call above is the published number.
         </p>
       {data.locked ? (
-        <div className="mt-6">
+        <div className="mt-6 space-y-4">
+          <PublicRecord league={g.league_id} />
           <LockedCall
             title="The game call is locked"
-            detail="Weather and the injury report stay visible. The call opens at kickoff, or now with a subscription."
+            detail="Weather and the injury report stay visible. The season record stays on the page. The call opens at kickoff, or now with a subscription."
           />
         </div>
       ) : (

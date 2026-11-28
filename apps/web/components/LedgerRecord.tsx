@@ -42,6 +42,7 @@ export function LedgerRecord({
   units: Record<string, number>;
   year: YearRecord | null;
 }) {
+  const archived = card?.record_status === "archived_unverified";
   return (
     <>
       {year ? <YearTotal year={year} /> : null}
@@ -52,9 +53,9 @@ export function LedgerRecord({
           detail="Finished results stay on the record. Subscribers see a call before kickoff — $19.99 a month."
         />
       ) : null}
-      {card?.note ? <p role="status" className="text-sm text-gold">{card.note}</p> : null}
+      {archived ? <p role="status" className="text-sm text-gold">Historical archive: pregame publication is unverified. These results are excluded from the verified record and returns.</p> : card?.note ? <p role="status" className="text-sm text-gold">{card.note}</p> : null}
       {card ? (
-        <LedgerDay title={title} rows={card.rows ?? []} />
+        <LedgerDay title={archived ? `${title} · Unverified archive` : title} rows={archived ? (card.rows ?? []).map(row => ({ ...row, units: null })) : card.rows ?? []} />
       ) : (
         <p role="alert">The record is temporarily unavailable. Results have not been replaced with zeros.</p>
       )}
@@ -68,7 +69,7 @@ export function LedgerRecord({
 function YearTotal({ year }: { year: YearRecord }) {
   const graded = year.win + year.loss;
   const hit = graded ? year.win / graded : null;
-  const open = year.pending ? `${year.pending} still open` : year.push ? `${year.push} pushes` : "Graded";
+  const open = year.pending ? `${year.pending} still open` : year.push ? (year.push === 1 ? "1 push" : `${year.push} pushes`) : "Graded";
   return (
     <section className="plate p-4 sm:p-5" aria-label={`${year.year} record`}>
       <div className="flex flex-wrap items-end justify-between gap-3">

@@ -1,4 +1,5 @@
 import { AtsBoard, type AtsRow } from "@/components/AtsBoard";
+import { PublicRecord } from "@/components/PublicRecord";
 import { DayStrip } from "@/components/DayStrip";
 import { LeagueToggle } from "@/components/LeagueToggle";
 import { PageHeader } from "@/components/PageHeader";
@@ -56,6 +57,7 @@ export default async function AtsPage({
       {days ? (
         <DayStrip today={today} dates={days.dates} selected={selected} basePath="/ats" league={league} extra={filters} />
       ) : null}
+      <PublicRecord league={league} />
       {data?.archive_note ? <p className="text-sm text-mute">{data.archive_note}</p> : null}
       {!data ? <div className="plate px-6 py-8" role="status">
         <p className="font-display text-3xl uppercase">Picks did not load</p>

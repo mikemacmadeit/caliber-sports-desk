@@ -66,10 +66,10 @@ export function LedgerDay({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-4">
-        <Tile label="Record" value={`${totals.win}–${totals.loss}`} hint={totals.pending ? `${totals.pending} still open` : totals.push ? `${totals.push} pushes` : "Graded"} />
+        <Tile label="Record" value={`${totals.win}–${totals.loss}`} hint={totals.pending ? `${totals.pending} still open` : totals.push ? pushLabel(totals.push) : "Graded"} />
         <Tile label="Hit rate" value={totals.hit == null ? "—" : percent(totals.hit)} hint={`${totals.graded} graded`} />
         <Tile label="Units" value={signed(totals.units)} hint={totals.priced ? `${totals.priced} priced picks` : "No prices graded"} tone={totals.units > 0 ? "win" : totals.units < 0 ? "loss" : undefined} />
-        <Tile label="Still open" value={String(totals.pending)} hint={totals.push ? `${totals.push} pushes` : "Waiting on a stat"} />
+        <Tile label="Still open" value={String(totals.pending)} hint={totals.pending ? "Waiting on a stat" : totals.push ? pushLabel(totals.push) : "Graded"} />
       </div>
 
       <div className="plate overflow-x-auto">
@@ -148,6 +148,9 @@ export function LedgerDay({
         );
       })}
       {visible.length === 0 ? <p className="text-sm text-mute">Nothing in this filter.</p> : null}
+      {rows.length && !rows.some((row) => row.market_id === "receptions" || row.market_id === "rushing_yards" || row.market_id === "receiving_yards") ? (
+        <p className="text-sm text-mute">No prop call was saved for this day. Receptions and yards need a price, and none was on the board.</p>
+      ) : null}
     </section>
   );
 }
@@ -179,7 +182,8 @@ function TotalRow({ label, tally, strong = false }: { label: string; tally: Tall
 function ResultLine({ row }: { row: LedgerRow }) {
   const won = row.result === "win";
   const lost = row.result === "loss";
-  const label = won ? "Win" : lost ? "Loss" : row.result === "push" ? "Push" : "Open";
+  const missed = row.result === "void";
+  const label = won ? "Win" : lost ? "Loss" : row.result === "push" ? "Push" : missed ? "Didn't play" : "Open";
   const bits = splitDetail(row.detail);
   return (
     <li title={row.detail || undefined} className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto_auto] items-center gap-x-3 border-t border-white/10 px-4 py-1.5 first:border-t-0 sm:odd:border-r sm:[&:nth-child(2)]:border-t-0">
@@ -187,7 +191,7 @@ function ResultLine({ row }: { row: LedgerRow }) {
         {won ? "✓" : lost ? "✕" : "–"}
       </span>
       <span className="min-w-0 truncate text-sm text-paper">{row.sentence}</span>
-      <span className="font-mono text-[11px] text-mute">{bits.outcome}</span>
+      <span className="font-mono text-[11px] text-mute">{missed ? "Didn't play" : bits.outcome}</span>
       <span className={`w-12 text-right font-mono text-xs ${toneClass(row.units)}`}>{row.units == null ? "" : signed(row.units)}</span>
     </li>
   );
@@ -215,7 +219,7 @@ function score(rows: LedgerRow[]): Tally {
   const win = rows.filter((row) => row.result === "win").length;
   const loss = rows.filter((row) => row.result === "loss").length;
   const push = rows.filter((row) => row.result === "push").length;
-  const pending = rows.length - win - loss - push;
+  const pending = rows.filter((row) => row.result !== "win" && row.result !== "loss" && row.result !== "push" && row.result !== "void").length;
   const pricedRows = rows.filter((row) => row.units != null && row.result !== "pending");
   const units = pricedRows.reduce((sum, row) => sum + Number(row.units), 0);
   const graded = win + loss;
@@ -224,6 +228,10 @@ function score(rows: LedgerRow[]): Tally {
 
 function chip(active: boolean) {
   return `rounded-full border px-3 py-1.5 text-sm ${active ? "border-gold bg-gold text-ink-950" : "border-white/15 text-paper"}`;
+}
+
+function pushLabel(count: number) {
+  return count === 1 ? "1 push" : `${count} pushes`;
 }
 
 function percent(value: number) {

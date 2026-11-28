@@ -179,7 +179,10 @@ def test_cached_upcoming_board_skips_model_run_but_checks_new_inactive_report(db
     db.add(Player(player_id='pick',name='Runner',position_group='RB',position='RB'))
     db.flush()
     row=candidate(game_id=game.game_id,kickoff_utc=as_utc(game.kickoff_utc).isoformat())
-    payload={'row':row,'evaluated':True};original=deepcopy(payload)
+    from spe.models.player_td.desk_opportunity import inference_signature
+    contract = inference_signature(combined_model())
+    row['forecast'].update(contract)
+    payload={'row':row,'evaluated':True, **contract};original=deepcopy(payload)
     saved=BoardSnapshot(key='scorer-desk-v1:'+game.game_id,payload=payload,updated_at=NOW-timedelta(minutes=5))
     db.add(saved);db.flush()
     monkeypatch.setattr(replay,'load_combined_model',lambda *a,**k:combined_model())

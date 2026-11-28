@@ -10,7 +10,70 @@ def _odds(value):
     return f'{value:+.0f}'
 
 
+def _build_versioned(row):
+    """Describe the actual selected case and comparison, using its frozen facts."""
+    decision = row['decision']
+    selected = decision['selected']
+    name = selected['name']
+    p = selected['probability']
+    kind = decision.get('selection_kind', 'forecast_only')
+    alternate = row.get('explanation_role') == 'value_alternative'
+    label = 'Research alternative' if alternate else {
+        'recommended_bet':'Recommended bet', 'research_candidate':'Research pick',
+        'forecast_only':'Scorer forecast'}.get(kind, 'Scorer forecast')
+    evidence = selected.get('evidence') or {}
+    facts = evidence.get('facts') or []
+    role = [f['text'] for f in facts if f['kind'] in ('current_role', 'scoring_path', 'scoring_area', 'historical_scoring_area')]
+    matchup = [f['text'] for f in facts if f['kind'] in ('opponent_path', 'matchup', 'matchup_context')]
+    why = ' '.join(role[:3]) or 'The saved inputs do not establish a repeated scoring-area role.'
+    matchup_text = ' '.join(matchup[:2]) or 'The saved inputs do not establish a specific opponent scoring-path advantage.'
+    main_risk = selected.get('main_risk') or 'A supported workload can still finish without a touchdown.'
+    caution = main_risk
+    if p < .5:
+        caution += ' Even at this estimate, he is more likely to finish without a touchdown.'
+    if kind != 'recommended_bet' or alternate:
+        caution += ' No approved bet is attached to this research or forecast.'
+    price = selected.get('american')
+    quote = selected.get('reference_quote') or {}
+    breakeven = selected.get('break_even') if selected.get('break_even') is not None else quote.get('break_even')
+    if _number(price) and _number(breakeven):
+        price_text = (f"The saved {_odds(price)} price needs {breakeven:.1%} to break even. "
+                      f"The scoring estimate is {p:.1%}. ")
+        if _number(selected.get('stress_low')):
+            price_text += f"The conservative workload scenario is {selected['stress_low']:.1%}. "
+        else:
+            price_text += 'A validated conservative scoring range is unavailable; this price comparison uses the existing point estimate. '
+        if selected.get('price_status') == 'no_fresh_price':
+            price_text = 'The price needs refreshing. '+price_text
+        elif selected.get('price_supported') and _number(selected.get('stress_low')):
+            price_text += 'The saved price clears that conservative scenario. '
+        elif selected.get('research_basis') == 'point_estimate' and selected.get('research_eligible'):
+            price_text += 'The recorded role and price support a provisional research choice. '
+        else:
+            price_text += 'A supported price advantage is not established. '
+        price_text += ('The role, availability and model checks also pass; the estimate can still be wrong.'
+                       if selected.get('bet_qualified') and not alternate else
+                       'This is a research comparison, not an approved betting recommendation.')
+    else:
+        price_text = 'No verified saved price is available. No bet is recommended.'
+    saved_comparison = decision.get('comparison')
+    comparison = {'heading':f"Why {name} over {saved_comparison['name']}?", 'text':saved_comparison['text']} if saved_comparison else None
+    if selected.get('research_provisional') and kind == 'research_candidate':
+        label = 'Provisional research alternative' if alternate else 'Provisional research pick'
+    favorite_comparison = decision.get('most_likely_comparison') if not alternate else None
+    most_likely_comparison = ({'heading':f"Why {name} over {favorite_comparison['name']}?", 'text':favorite_comparison['text']}
+                             if favorite_comparison else None)
+    return {'version':'customer_td_v3', 'label':label,
+        'chance':f'We estimate a {p:.0%} chance of a touchdown.',
+        'why':why, 'matchup':matchup_text, 'caution':caution, 'main_risk':main_risk,
+        'price':price_text, 'evidence':[f['text'] for f in facts],
+        'structured_evidence':evidence, 'comparison':comparison, 'most_likely_comparison':most_likely_comparison,
+        'research_note':'Saved pregame evidence and scenario estimates; ranges are not confidence intervals and future profit is not established.'}
+
+
 def build(row):
+    if (row.get('decision') or {}).get('version') in {'scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'}:
+        return _build_versioned(row)
     analysis=row.get('desk_analysis') or {}
     f=analysis.get('features') or {}
     combination=analysis.get('combination') or {}

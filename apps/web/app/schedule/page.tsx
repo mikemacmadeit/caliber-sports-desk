@@ -3,6 +3,7 @@ import { CallCard } from "@/components/CallCard";
 import { DayStrip, EmptyDay } from "@/components/DayStrip";
 import { LeagueToggle } from "@/components/LeagueToggle";
 import { PageHeader } from "@/components/PageHeader";
+import { PublicRecord } from "@/components/PublicRecord";
 import { SlateBoard } from "@/components/SlateBoard";
 import { TodayPropPicks } from "@/components/TodayPropPicks";
 import { TodayTickets } from "@/components/TodayTickets";
@@ -65,6 +66,7 @@ export default async function TodayPage({
         action={<LeagueToggle value={league} basePath="/schedule" date={selected} today={today} />}
       />
       {days ? <DayStrip today={today} dates={days.dates} selected={selected} basePath="/schedule" league={league} /> : null}
+      <PublicRecord league={league} />
 
       {error && (
         <div className="plate border-danger/40 bg-danger/10 p-4 text-sm text-paper">

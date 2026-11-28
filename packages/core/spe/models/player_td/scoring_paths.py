@@ -145,6 +145,7 @@ def project(history, model, team, opponent, cutoff, base, unavailable=(), contex
                     'inherited_share': .5*inherited, 'conversion_rate': conversion,
                     'opponent_rate_ratio': opp_rate/max(league_rate, 1e-6),
                     'player_sample': own_n, 'opponent_position_sample': opp_n,
+                    'recent_games': sum(1 for game in info['series'][-2:] if _count(game, path) > 0),
                     'unscaled_expected_tds': volume*central_share*conversion})
         # Unobserved players and unassigned replacement work retain a share.
         for name, weights in scenario_weights.items():

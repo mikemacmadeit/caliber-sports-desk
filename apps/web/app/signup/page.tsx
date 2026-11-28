@@ -9,7 +9,7 @@ export default function SignupPage() {
       <PageHeader
         kicker="$19.99 a month"
         title="Subscribe"
-        lede="Create an account, then start the monthly desk. Cancel any time. Finals stay on the public ledger."
+        lede="The record is already on the desk, wins and losses included. A subscription opens the next call before kickoff — the side, the prop, and the ticket. $19.99 a month. Cancel any time."
       />
       <AuthForm mode="signup" />
     </div>

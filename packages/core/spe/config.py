@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     odds_api_key: str = ""
     # Soft local ceiling. The Odds API remaining credits still gate hard stops.
     # 400 was starving near-kickoff refreshes while the provider still had ~20k left.
-    odds_credit_budget_per_day: int = 2000
+    odds_credit_budget_per_day: int = 3000
     # Approved temporary soft ceiling. Active only while now < until (UTC).
     # Raised from 2312 on 2026-11-07 so a paid Odds API balance can refresh this slate.
     # At/after expiry the standard odds_credit_budget_per_day applies; never auto-extends.
@@ -34,10 +34,10 @@ class Settings(BaseSettings):
         "player_anytime_td,player_receptions,player_reception_yds,player_rush_yds"
     )
     odds_max_events_per_run: int = 40
-    odds_min_refresh_minutes: int = 20
-    # Inside two hours of kickoff, poll every few minutes and treat older prices as stale.
-    odds_near_poll_minutes: int = 5
-    odds_near_fresh_minutes: int = 12
+    odds_min_refresh_minutes: int = 120
+    # Inside two hours of kickoff, refresh every half hour. Older prices are stale.
+    odds_near_poll_minutes: int = 30
+    odds_near_fresh_minutes: int = 30
     odds_upcoming_hours: int = 192
     # Far-out slate uses a thinner market set to save credits.
     odds_far_markets: str = "player_anytime_td,player_rush_yds"

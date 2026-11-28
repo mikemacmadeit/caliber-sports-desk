@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
+from spe.config import settings
 from spe.publishing.desk import build, changes_for, selection_key
 from spe.publishing.ledger import calibration_summary
 from spe.publishing.policy import assess
@@ -63,12 +64,16 @@ def test_changes_compare_like_for_like_and_expire():
     assert changes_for(changed, None, NOW) == []
 
 
-def test_quote_expires_at_transition_to_near_kickoff():
+@pytest.mark.parametrize('near_minutes', [12, 30])
+def test_quote_expires_at_transition_to_near_kickoff(monkeypatch, near_minutes):
+    monkeypatch.setattr(settings, 'odds_near_fresh_minutes', near_minutes)
+    monkeypatch.setattr(settings, 'max_price_age_minutes', 45)
     original = row(kickoff_utc=(NOW + timedelta(hours=2, minutes=5)).isoformat(),
-                   price_freshness={"observed_at": (NOW - timedelta(minutes=20)).isoformat()})
+                   price_freshness={"observed_at": (NOW - timedelta(minutes=near_minutes + 1)).isoformat()})
     check = assess(original, NOW)
     assert check["eligible"]
     assert check["valid_until"] == (NOW + timedelta(minutes=5)).isoformat()
+    assert assess(original, NOW + timedelta(minutes=5) - timedelta(seconds=1))["eligible"]
     assert not assess(original, NOW + timedelta(minutes=5))["eligible"]
 
 
@@ -167,7 +172,9 @@ def test_bulk_reader_is_bounded_and_does_not_leak_cache(db):
         event.remove(engine, "before_cursor_execute", count)
 
 
-def test_batch_latest_forecast_and_best_fresh_book(db):
+@pytest.mark.parametrize('near_minutes', [12, 30])
+def test_batch_latest_forecast_and_best_fresh_book(db, monkeypatch, near_minutes):
+    monkeypatch.setattr(settings, 'odds_near_fresh_minutes', near_minutes)
     from app.board_batch import board_batch
     from app.queries import latest_forecast, latest_tick, forecast_payload
     from spe.db.models import Market, Outcome, Player, Bookmaker, OddsTick, Forecast, ModelVersion
@@ -183,7 +190,7 @@ def test_batch_latest_forecast_and_best_fresh_book(db):
     outcome = Outcome(outcome_id="o", game_id="g", player_id="p", market_id="rushing_yards", side="over", line=40.5, description="Player")
     db.add(outcome)
     db.flush()
-    for i, (book, price, age) in enumerate((("A", 500, 25), ("A", 110, 1), ("B", 200, 30))):
+    for i, (book, price, age) in enumerate((("A", 500, near_minutes + 10), ("A", 110, 1), ("B", 200, near_minutes + 1))):
         stamp = now - timedelta(minutes=age)
         db.add(OddsTick(tick_id=f"t{i}", outcome_id="o", bookmaker_id=book, price_american=price, captured_at=stamp, source_at=stamp, observed_at=stamp, effective_at=stamp, provider="test", provider_record_id=f"t{i}"))
     for i, codes in enumerate(([], ["IDENTITY_CONFLICT"])):

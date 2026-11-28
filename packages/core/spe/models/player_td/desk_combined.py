@@ -114,7 +114,7 @@ class AllocationHistory:
             pool[player] = f
         return pool
 
-    def allocate(self, model, team, opponent, cutoff, is_home, unavailable=(), market=None):
+    def allocate(self, model, team, opponent, cutoff, is_home, unavailable=(), market=None, *, missing_policy=None):
         offense = self.history.recent(self.history.teams.get(team, []), cutoff)
         defense = self.history.recent(self.history.defenses.get(opponent, []), cutoff)
         if min(len(offense), len(defense)) < 2:
@@ -128,6 +128,19 @@ class AllocationHistory:
             f["opp_" + stat] = opportunity._mean(defense, stat)
         if model.get("rich_features") and getattr(self.history, "evidence", None):
             f.update(self.history.evidence.features(team, opponent, cutoff))
+        # Team fits use the same rich measurements as the player model, but old
+        # artifacts do not serialize a separate team-feature center. Record the
+        # source of these neutral replacements; they do not inherit validation.
+        team_diagnostics = None
+        if model.get("rich_features"):
+            f, team_diagnostics = opportunity.inference_features(
+                model["player_model"], f, missing_policy=missing_policy or model.get("missing_feature_policy"))
+            from spe.models.player_td.desk_evidence import TEAM_RICH_FEATURES
+            team_diagnostics["missing_features"] = [k for k in team_diagnostics["missing_features"] if k in TEAM_RICH_FEATURES]
+            team_diagnostics["imputed_features"] = {k: v for k, v in team_diagnostics["imputed_features"].items() if k in TEAM_RICH_FEATURES}
+            team_diagnostics["changed_inference"] = bool(team_diagnostics["imputed_features"])
+            team_diagnostics["validation_status"] = ("unvalidated_missing_feature_inference" if team_diagnostics["changed_inference"]
+                                                       else "unchanged_observed_feature_inference")
         pool = self.pool(team, cutoff, model.get("free_opportunities", False))
         excluded = set(unavailable)
         players = {p: {"rush_lambda": 0.0, "rec_lambda": 0.0} for p in pool if p not in excluded}
@@ -146,17 +159,22 @@ class AllocationHistory:
             values["probability"] = -math.expm1(-values["rush_lambda"] - values["rec_lambda"])
         result = {"players": players, "team_expected_tds": totals, "unassigned_expected_tds": residual,
                   "pool_size": len(players), "excluded_players": sorted(excluded)}
+        if team_diagnostics is not None:
+            result["inference_diagnostics"] = team_diagnostics
         if model.get('scoring_paths'):
             from spe.models.player_td.scoring_paths import project
             result['scoring_paths'] = project(self.history, model, team, opponent, cutoff, result, excluded, market)
         return result
 
 
-def combined_prediction(model, features, allocation, player):
+def combined_prediction(model, features, allocation, player, *, missing_policy=None):
     if allocation is None or player not in allocation["players"]:
         return None
     from spe.models.player_td.current_opportunities import transform
-    bottom = opportunity.predict(model["player_model"], transform(features, model.get('input_profile')))
+    policy = missing_policy or model.get("missing_feature_policy")
+    player_features = transform(features, model.get('input_profile'))
+    _, player_diagnostics = opportunity.inference_features(model["player_model"], player_features, missing_policy=policy)
+    bottom = opportunity.predict(model["player_model"], player_features, missing_policy=policy)
     top = allocation["players"][player]["probability"]
     weight = model["allocation_weight"]
     raw = (1 - weight) * logit(bottom) + weight * logit(top)
@@ -187,6 +205,13 @@ def combined_prediction(model, features, allocation, player):
                 'scoring_paths': {'status': 'missing_recent_pbp',
                     'note': 'Kept the existing probability; detailed path history is unavailable.'}}
     return {"player_probability": bottom, "allocation_probability": top, **matchup_terms, **path_detail,
+            "inference_diagnostics": {
+                "version": player_diagnostics["version"], "policy_sha256": player_diagnostics["policy_sha256"],
+                "player": player_diagnostics, "team": allocation.get("inference_diagnostics"),
+                "changed_inference": bool(player_diagnostics["changed_inference"] or
+                                          (allocation.get("inference_diagnostics") or {}).get("changed_inference")),
+                "validation_status": ("unvalidated_missing_feature_inference" if player_diagnostics["changed_inference"] or
+                    (allocation.get("inference_diagnostics") or {}).get("changed_inference") else "unchanged_observed_feature_inference")},
             "allocation_weight": weight, **allocation["players"][player],
             "team_expected_tds": allocation["team_expected_tds"],
             "unassigned_expected_tds": allocation["unassigned_expected_tds"],

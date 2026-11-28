@@ -35,13 +35,16 @@ def _remember_pick(selected, row):
         return
     if row.get("player_id"):
         selected[(row["game_id"], row["player_id"])] = row
-    # Both saved choices need observed results. Comparison-table players
-    # are not picks, and missing box-score rows must remain unresolved.
-    for lane in ("most_likely", "value_candidate"):
+    # Every saved decision lane needs an observed result, independently of
+    # whether it is approved for betting. Comparison-table players are not
+    # lanes, and missing box-score rows must remain unresolved.
+    from spe.models.player_td.desk_replay import DECISION_LANES
+    for lane in DECISION_LANES:
         choice = (row.get("decision") or {}).get(lane) or {}
         if choice.get("player_id") and choice.get("name"):
-            selected[(row["game_id"], choice["player_id"])] = {
-                **row, "player_id": choice["player_id"], "player_name": choice["name"]}
+            selected.setdefault((row["game_id"], choice["player_id"]), {
+                **row, "player_id": choice["player_id"], "player_name": choice["name"],
+                "team": choice.get("team") or row.get("team")})
 
 
 def _named_picks(db, date):

@@ -163,7 +163,11 @@ export function TodayDesk({ initial, league, date }: { initial: DeskData | null;
       <label className="text-xs text-mute">Market<select aria-label="Market" value={market} onChange={e => changeFilter(() => setMarket(e.target.value))} className="field-input mt-2">{MARKETS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label className="text-xs text-mute">Player or team<input type="search" aria-label="Player or team" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search this slate…" maxLength={100} className="field-input mt-2" /></label>
     </div>}
-    {data?.locked ? null : <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10">
+    {data?.locked ? (
+      <div className="flex justify-end border-b border-white/10">
+        <Link href="/track-record" className="inline-flex min-h-12 items-center text-sm text-gold">Open the public record →</Link>
+      </div>
+    ) : <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10">
       <div className="flex gap-5">{[["all", "Research board"], ["saved", `Saved (${saved.length})`]].map(([value, label]) => <button key={value} aria-pressed={tab === value} onClick={() => changeFilter(() => setTab(value))} className={`min-h-12 border-b-2 text-sm ${tab === value ? "border-gold text-gold" : "border-transparent text-mute"}`}>{label}</button>)}</div>
       <Link href="/track-record" className="py-3 text-sm text-gold">View published results →</Link>
     </div>}
@@ -179,8 +183,8 @@ export function TodayDesk({ initial, league, date }: { initial: DeskData | null;
     </div>}
     {data?.locked ? (
       <LockedCall
-        title="The research board is locked"
-        detail="The matchups below stay open. The player, the price, and the estimate open at kickoff. Subscribers see them now — $19.99 a month."
+        title="Today's research is the subscription"
+        detail="The matchups below stay open, and the season record stays on this page. The player, the price, and the estimate open at kickoff — or now, if you subscribe."
       />
     ) : null}
     {error && !loading && !data?.locked && <div role="alert" className="plate p-6"><p>We couldn’t verify this board. Current opportunities are paused.</p><button className="mt-3 text-gold" onClick={refresh}>Try again →</button></div>}

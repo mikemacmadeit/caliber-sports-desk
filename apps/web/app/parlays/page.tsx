@@ -1,5 +1,6 @@
 import { DayStrip, EmptyDay } from "@/components/DayStrip";
 import { LockedCall } from "@/components/LockedCall";
+import { PublicRecord } from "@/components/PublicRecord";
 import { LeagueToggle } from "@/components/LeagueToggle";
 import { PageHeader } from "@/components/PageHeader";
 import { ParlayBoard } from "@/components/ParlayBoard";
@@ -59,6 +60,8 @@ export default async function ParlaysPage({
         />
       ) : null}
 
+      <PublicRecord league={league} />
+
       {card.data?.locked && tickets.length === 0 ? (
         <LockedCall
           title="The tickets are locked"
@@ -66,6 +69,12 @@ export default async function ParlaysPage({
         />
       ) : card.data && card.data.games_on_slate > 0 && tickets.length > 0 ? (
         <>
+          {card.data.locked ? (
+            <LockedCall
+              title="The rest of the tickets are locked"
+              detail="Finished tickets stay on the card. Subscribers see the ones that have not kicked off — $19.99 a month."
+            />
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-3">
             <Stat label="Tickets" value={String(tickets.length).padStart(2, "0")} hint="Built for this slate" />
             <Stat label="In play" value={String(card.data.eligible_legs).padStart(2, "0")} hint="Legs close to the number" />

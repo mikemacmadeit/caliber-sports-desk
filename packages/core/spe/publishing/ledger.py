@@ -205,24 +205,11 @@ def _packaged_day(date: str, league: str | None) -> dict[str, Any] | None:
     }
 
 
-def _saved_card(date: str, league: str | None) -> dict[str, Any] | None:
-    """The card written down for that slate day. A missing file is not a saved card."""
-    path = Path(__file__).resolve().parent / "frozen" / f"{date}.json"
-    if not path.is_file():
-        return None
-    return _packaged_day(date, league)
-
-
 def ledger_day(db, date: str, league: str | None = None) -> dict[str, Any]:
-    """Verified pregame records. A saved card fills picks the database no longer has."""
+    """Verified pregame records; historical display archives are explicitly separate."""
     props = [r for r in day_picks(db, league, date) if r.get("market_id") != "anytime_td"]
     ats = ats_history(db, league, limit=100000, date=date)["rows"]
     rows = _ledger_rows([], [], props + ats + _replay_scorers(db, date, league))
-    saved = _saved_card(date, league)
-    if saved:
-        rows = _merge_saved(rows, saved["rows"])
-        return {"date": date, "timezone": "America/Chicago", "league": league or "all",
-                "rows": rows, "summary": _ledger_summary(rows), "record_status": "saved_pregame"}
     if not rows:
         archive = _packaged_day(date, league)
         if archive:
@@ -267,45 +254,10 @@ def ledger_year(db, year: int, league: str | None = None) -> dict[str, Any]:
     return {"year": str(year), "days": days, **summary, "priced": summary["priced_bets"], "markets": markets}
 
 
-def _merge_saved(live: list[dict[str, Any]], saved: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep a database pick, fill a missing price from the saved card, and add a pick the database dropped."""
-    merged = [dict(row) for row in live]
-    index: dict[tuple[str, str], int] = {}
-    for i, row in enumerate(merged):
-        index.setdefault(_pick_key(row), i)
-    for row in saved:
-        key = _pick_key(row)
-        slot = index.get(key)
-        if slot is None:
-            index[key] = len(merged)
-            merged.append(dict(row))
-            continue
-        current = merged[slot]
-        if current.get("units") is None and row.get("units") is not None:
-            current["units"] = row["units"]
-        if not _has_price(current.get("detail")) and _has_price(row.get("detail")):
-            current["detail"] = row["detail"]
-        if current.get("result") in {None, "", "pending"} and row.get("result") not in {None, "", "pending"}:
-            current["result"] = row["result"]
-    merged.sort(key=lambda row: (str(row.get("kickoff_utc") or ""), _MARKET_ORDER.get(str(row.get("market_id")), 9), str(row.get("sentence") or "")))
-    return merged
-
-
-def _pick_key(row: dict[str, Any]) -> tuple[str, str]:
-    sentence = " ".join(str(row.get("sentence") or "").casefold().split())
-    if sentence:
-        return (str(row.get("market_id") or ""), sentence)
-    return ("id", str(row.get("pick_id") or ""))
-
-
-def _has_price(detail: Any) -> bool:
-    return any(ch.isdigit() for ch in str(detail or ""))
-
-
 def _ledger_days(db, dates, league):
     """Same verified records as ledger_day, with bounded intermediate card memory.
 
-    Saved cards are part of the record. A display-only archive with no file is not.
+    Display-only packaged archives are deliberately absent from performance totals.
     There is no cross-request cache: official corrections apply on the next read.
     """
     dates = sorted(set(dates))
@@ -348,9 +300,7 @@ def _ledger_range(db, dates, league):
     result = {}
     for day in dates:
         card = _withhold_current_absences(db, cards[day], now) if day in cards else {}
-        rows = _ledger_rows([], [], published[day] + spreads[day] + _scorer_rows(card))
-        saved = _saved_card(day, league)
-        result[day] = _merge_saved(rows, saved["rows"]) if saved else rows
+        result[day] = _ledger_rows([], [], published[day] + spreads[day] + _scorer_rows(card))
     return result
 
 
@@ -366,6 +316,9 @@ def _scorer_rows(payload):
     rows = []
     for row in payload.get("rows") or []:
         if row.get("retrospective") is not False:
+            continue
+        if (row.get('decision') or {}).get('version') in {'scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'}:
+            rows.extend(_recommended_scorers(row))
             continue
         result = {"scored": "win", "blank": "loss", "win": "win", "loss": "loss", "void": "void"}.get(str(row.get("result") or ""), "pending")
         if row.get("game_status") not in {"final", "post", "canceled", "cancelled"}:
@@ -388,6 +341,26 @@ def _scorer_rows(payload):
         )
         rows.extend(_secondary_scorers(row))
     return rows
+
+
+def _recommended_scorers(row):
+    """One financial record per qualified recommendation, including favorites.
+
+    Scorer forecasts and research suggestions remain on their own card records;
+    they never become wagers through a display label or archive augmentation.
+    """
+    choice = (row.get('decision') or {}).get('recommended_bet') or {}
+    lane = (row.get('decision_results') or {}).get('recommended_bet') or {}
+    if not choice.get('player_id') or choice.get('bet_qualified') is not True or lane.get('bet_qualified') is not True:
+        return []
+    result = {'scored':'win','blank':'loss','void':'void'}.get(lane.get('result'), 'pending')
+    if row.get('game_status') not in {'final','post','canceled','cancelled'}:
+        result = 'pending'
+    return [{'pick_id':f"{row['game_id']}:anytime_td_recommended:{choice['player_id']}",
+             'game_id':row['game_id'], 'market_id':'anytime_td', 'league_id':row.get('league_id'),
+             'player_name':choice['name'], 'sentence':f"{choice['name']} anytime touchdown",
+             'bookmaker':choice.get('bookmaker'), 'book_price':choice.get('american'),
+             'stake':True, 'result':result, 'kickoff_utc':row.get('kickoff_utc')}]
 
 
 def _secondary_scorers(row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -652,11 +625,25 @@ def current_picks(db, rows, now=None):
 
 def settle(db, now=None):
     now = as_utc(now) or datetime.now(UTC)
+    last_correction = db.query(PublishedCorrection.settled_at).filter(
+        PublishedCorrection.pick_id == PublishedPick.pick_id
+    ).order_by(PublishedCorrection.settled_at.desc(), PublishedCorrection.correction_id.desc()).limit(1).correlate(PublishedPick).scalar_subquery()
+    first_settlement = db.query(PublishedResult.settled_at).filter(
+        PublishedResult.pick_id == PublishedPick.pick_id
+    ).correlate(PublishedPick).scalar_subquery()
+    # Old games still need correction when new official evidence arrives.
+    # Compare against the latest correction so unchanged history is not rescanned.
+    updated_stat = db.query(PublishedStat.key).filter(
+        PublishedStat.game_id == PublishedPick.game_id,
+        PublishedStat.market_id == PublishedPick.market_id,
+        PublishedStat.player_id == PublishedPick.snapshot["player_id"].as_string(),
+        PublishedStat.observed_at >= func.coalesce(last_correction, first_settlement),
+    ).exists()
     rows = (
         db.query(PublishedPick)
         .filter((~db.query(PublishedResult.pick_id).filter(
                     PublishedResult.pick_id == PublishedPick.pick_id).exists()) |
-                (PublishedPick.kickoff_utc >= now - timedelta(days=7)))
+                (PublishedPick.kickoff_utc >= now - timedelta(days=7)) | updated_stat)
         .all()
     )
     written = pending = 0

@@ -1,5 +1,7 @@
 "use client";
 
+import { accountFetch } from "@/lib/authClient";
+
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -17,7 +19,7 @@ export function ResetForm() {
     setPending(true);
     setError(null);
     try {
-      const res = await fetch("/api/auth/reset", {
+      const res = await accountFetch("/api/auth/reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token, password }),

@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { allowedOrigin } from "@/lib/requestOrigin";
 
 const API = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 async function proxy(request: NextRequest, path: string[]) {
   const token = request.cookies.get("caliber_session")?.value;
-  if (request.method === "POST" && request.headers.get("origin") && request.headers.get("origin") !== request.nextUrl.origin) {
+  if (request.method === "POST" && !allowedOrigin(request)) {
     return NextResponse.json({ detail: "Request origin is not allowed." }, { status: 403 });
   }
   const url = new URL(`${API}/${path.map(encodeURIComponent).join("/")}`);

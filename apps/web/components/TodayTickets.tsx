@@ -49,11 +49,11 @@ export function TodayTickets({
   if (!card) {
     return <p className="text-sm text-mute">Loading the saved tickets for this day.</p>;
   }
-  if (card.locked) {
+  if (card.locked && card.tickets.length === 0) {
     return (
       <LockedCall
         title="The tickets are locked"
-        detail="They open when the games kick off. Subscribers see them now — $19.99 a month."
+        detail="Finished tickets stay on the card. These have not kicked off yet. Subscribers see them now — $19.99 a month."
       />
     );
   }
@@ -64,5 +64,15 @@ export function TodayTickets({
       </p>
     );
   }
-  return <ParlayBoard tickets={card.tickets} />;
+  return (
+    <div className="space-y-4">
+      {card.locked ? (
+        <LockedCall
+          title="The rest of the tickets are locked"
+          detail="Finished tickets stay up. Subscribers see the ones that have not kicked off — $19.99 a month."
+        />
+      ) : null}
+      <ParlayBoard tickets={card.tickets} />
+    </div>
+  );
 }

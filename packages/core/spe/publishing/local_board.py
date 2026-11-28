@@ -13,15 +13,19 @@ _states = {}
 
 
 def scoring_signature():
-    from spe.models.player_td.desk_opportunity import load_model
+    from spe.models.player_td.desk_opportunity import load_model, inference_signature
     from spe.models.player_td.desk_combined import load_combined_model
-    models = {league: (load_model(league) or {}).get("artifact_sha256", "missing")
+    def signature(model):
+        if not model:
+            return "missing"
+        return (model.get("artifact_sha256", "missing"), inference_signature(model))
+    models = {league: signature(load_model(league))
               for league in ("nfl", "fbs")}
-    models.update({league + "_combined": (load_combined_model(league) or {}).get("artifact_sha256", "missing")
+    models.update({league + "_combined": signature(load_combined_model(league))
                    for league in ("nfl", "fbs")})
     for league in ("nfl", "fbs"):
-        models[league + "_situational_candidate"] = (load_combined_model(league, research_candidate=True, version="desk_combined_v5") or {}).get("artifact_sha256", "missing")
-        models[league + "_candidate"] = (load_combined_model(league, research_candidate=True) or {}).get("artifact_sha256", "missing")
+        models[league + "_situational_candidate"] = signature(load_combined_model(league, research_candidate=True, version="desk_combined_v5"))
+        models[league + "_candidate"] = signature(load_combined_model(league, research_candidate=True))
         evidence = settings.parquet_dir / "desk_evidence" / (league + ".json")
         models[league + "_evidence"] = str(evidence.stat().st_mtime_ns) if evidence.exists() else "missing"
     roster = settings.parquet_dir / "desk_evidence/fbs_rosters.json"

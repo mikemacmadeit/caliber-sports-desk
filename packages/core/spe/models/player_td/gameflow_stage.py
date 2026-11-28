@@ -37,6 +37,13 @@ def apply(candidates, model, game, cutoff, config):
     try:
         if not model.get('scoring_paths'):
             raise InputsUnavailable('This model has no fitted scoring-path calibration')
+        if any((((row.get('desk_analysis') or {}).get('combination') or {}).get('inference_diagnostics') or {}).get('changed_inference')
+               or ((row.get('forecast') or {}).get('probability_inference') or {}).get('changed_inference')
+               for row in rows):
+            # The fitted simulator calibrator is pinned to weights, but older
+            # artifacts never validated a changed missing-input policy. Retain
+            # the corrected baseline rather than replacing it through that fit.
+            raise InputsUnavailable('Game-flow calibration has not validated the changed missing-feature inference policy')
         metadata = {'game_id':game.game_id, 'home':game.home_team_id.removeprefix('nfl:'),
                     'away':game.away_team_id.removeprefix('nfl:'), 'kickoff':as_utc(game.kickoff_utc).isoformat()}
         season = as_utc(cutoff).year - int(as_utc(cutoff).month < 7)

@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 
-const nextConfig: NextConfig = {
+const nextConfig = (phase: string): NextConfig => ({
+  // A running dev server must not rewrite a production build's manifests.
+  distDir: process.env.CALIBER_TEST_BUILD === "1" ? ".next-test" : phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next",
   // Standalone only when explicitly requested (Docker/Render). Netlify needs default output.
   ...(process.env.OUTPUT_STANDALONE === "1" ? { output: "standalone" as const } : {}),
   devIndicators: false,
@@ -17,6 +20,6 @@ const nextConfig: NextConfig = {
       },
     ];
   },
-};
+});
 
 export default nextConfig;

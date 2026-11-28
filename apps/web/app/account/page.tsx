@@ -1,5 +1,7 @@
 "use client";
 
+import { accountFetch } from "@/lib/authClient";
+
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -32,7 +34,7 @@ function AccountPanel() {
   const [pending, setPending] = useState(false);
 
   async function load() {
-    const res = await fetch("/api/auth/me", { cache: "no-store" });
+    const res = await accountFetch("/api/auth/me", { cache: "no-store" });
     if (!res.ok) throw new Error("Your account is temporarily unavailable.");
     const data = await res.json().catch(() => ({ user: null }));
     setUser(data.user ?? null);
@@ -45,7 +47,7 @@ function AccountPanel() {
       const current = await load();
       const sessionId = params.get("session_id");
       if (!cancel && sessionId && current) {
-        const res = await fetch("/api/auth/confirm", {
+        const res = await accountFetch("/api/auth/confirm", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ session_id: sessionId }),
@@ -64,7 +66,7 @@ function AccountPanel() {
   async function accountAction(action: "verification" | "delete") {
     setPending(true); setError(null); setNotice("");
     try {
-      const res = await fetch(`/api/auth/${action}`, { method: "POST", headers: { "Content-Type": "application/json" },
+      const res = await accountFetch(`/api/auth/${action}`, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(action === "delete" ? { password: deletePassword } : {}) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Please try again.");
@@ -78,7 +80,7 @@ function AccountPanel() {
     setPending(true);
     setError(null);
     try {
-      const res = await fetch(path, { method: "POST", signal: AbortSignal.timeout(20000) });
+      const res = await accountFetch(path, { method: "POST", signal: AbortSignal.timeout(20000) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.url) throw new Error(typeof data.detail === "string" ? data.detail : "Billing is temporarily unavailable.");
       window.location.href = data.url;
@@ -91,7 +93,7 @@ function AccountPanel() {
 
   async function logout() {
     try {
-      const res = await fetch("/api/auth/logout", { method: "POST" });
+      const res = await accountFetch("/api/auth/logout", { method: "POST" });
       if (!res.ok) throw new Error("Could not log out. Please try again.");
       router.push("/");
       router.refresh();

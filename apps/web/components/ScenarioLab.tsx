@@ -51,6 +51,7 @@ export function ScenarioLab({ games }: { games: SlateGame[] }) {
   const [busy, setBusy] = useState(false);
 
   async function run() {
+    if (busy || !games.some((game) => game.game_id === gameId)) return;
     setBusy(true);
     setResult(null);
     setError("");
@@ -107,20 +108,21 @@ export function ScenarioLab({ games }: { games: SlateGame[] }) {
           ? `Research signal stays speculative unless a sourced number validates it. ${note.headline}`
           : "A research scenario does not replace the official call."}
       </p>
-      <div className="grid gap-4 md:grid-cols-3">
+      <fieldset disabled={busy} onChange={() => { setResult(null); setError(""); }} className="grid gap-4 md:grid-cols-3">
         <label className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">
           Game
           <input
             className="field-input mt-2"
             value={gameQuery}
             placeholder="Find a team"
-            onChange={(e) => setGameQuery(e.target.value)}
+            onChange={(e) => { setGameQuery(e.target.value); setGameId(""); }}
           />
           <select
             className="field-input mt-2"
             value={gameId}
             onChange={(e) => setGameId(e.target.value)}
           >
+            <option value="">{gameChoices.length ? "Select a game" : "No matching games"}</option>
             {gameChoices.map((g) => (
               <option key={g.game_id} value={g.game_id}>
                 {g.away.abbreviation} @ {g.home.abbreviation} ({g.league_id.toUpperCase()})
@@ -149,7 +151,7 @@ export function ScenarioLab({ games }: { games: SlateGame[] }) {
           <input type="number" min={1} max={75} className="field-input mt-2 font-mono"
             value={awayPoints} onChange={(e) => setAwayPoints(e.target.value)} placeholder="Saved team expectation" />
         </label>
-      </div>
+      </fieldset>
       <button onClick={run} disabled={busy || !gameId} className="btn-primary mt-5">
         {busy ? "Simulating…" : "Run the draws"}
       </button>

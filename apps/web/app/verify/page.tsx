@@ -1,4 +1,6 @@
 "use client";
+
+import { accountFetch } from "@/lib/authClient";
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -9,7 +11,7 @@ function Verify() {
   async function verify() {
     setPending(true);
     try {
-      const res = await fetch("/api/auth/verify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
+      const res = await accountFetch("/api/auth/verify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
       const data = await res.json();
       setMessage(res.ok ? "Your email is verified. You can return to your account." : data.detail || "That link could not be verified.");
       if (res.ok) window.history.replaceState(null, "", "/verify");
