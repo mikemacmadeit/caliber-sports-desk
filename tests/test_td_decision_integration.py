@@ -54,7 +54,7 @@ def selected(rows):
             'baseline_selected':favorite, 'research_candidate':research, 'recommended_bet':None, 'selected':research}}
 
 
-@pytest.mark.parametrize('policy', ['scoring_case_v6', 'scoring_case_v7'])
+@pytest.mark.parametrize('policy', ['scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'])
 def test_refresh_preserves_issued_receipts_and_evaluator_accepts_exact_saved_chain(db, policy):
     game=seed(db)
     rows=frozen_rows()
@@ -118,7 +118,7 @@ def card(game):
                          'value_candidate':{**choice,'bet_qualified':False,'price_supported':True}}}]}
 
 
-@pytest.mark.parametrize('policy', ['scoring_case_v6', 'scoring_case_v7'])
+@pytest.mark.parametrize('policy', ['scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'])
 def test_favorite_recommendation_is_settled_once_and_research_never_adds_units(db, policy):
     game=seed(db); game.status='final'
     db.add(PublishedStat(key='g|p|anytime_td',game_id='g',player_id='p',market_id='anytime_td',

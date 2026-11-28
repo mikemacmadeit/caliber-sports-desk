@@ -9,6 +9,7 @@ from spe.market.odds import ev_per_dollar
 from spe.integrity.assignments import canonical_team_map
 from spe.models.player_td.desk_opportunity import (
     VERSION, NFL_VERSION, OpportunityHistory, canonical_team, explain, load_model, predict, prepare_history,
+    inference_features, inference_forecast_fields,
 )
 from spe.models.player_td.desk_combined import (
     VERSION as COMBINED_VERSION, INACTIVE, AllocationHistory, combined_prediction, load_combined_model,
@@ -167,6 +168,7 @@ def enrich_desk_rows(db, rows, now=None):
             if status not in {"active", "healthy", "probable", "available"}:
                 risks.append("Availability is not confirmed; check the final inactive report.")
             chance = predict(model, f) if model and f else None
+            inference = inference_features(model, f)[1] if model and f else None
             combination = None
             if combined_model and f and cutoff >= as_utc(combined_model.get("validation_end", "1900-01-01")):
                 key = (row["game_id"], team, cutoff, row.get("team") == row.get("home_abbr"))
@@ -181,12 +183,15 @@ def enrich_desk_rows(db, rows, now=None):
                 if combination:
                     combination["previous_desk_probability"] = chance
                     chance = combination["probability"]
+                    inference = combination.get("inference_diagnostics")
                     model, version = combined_model, combined_model["version"]
                     blockers = [b for b in blockers if b != "opportunity_model_unavailable"]
                     team_tds = sum(combination["team_expected_tds"].values())
                     reasons.append(f"Team forecast: {team_tds:.2f} offensive touchdowns, allocated across {combination['pool_size']} recent teammates, including unpriced players.")
-                    reasons.append(f"Player estimate {combination['player_probability']:.0%}; team allocation estimate {combination['allocation_probability']:.0%}; calibrated combined chance {chance:.0%}.")
+                    reasons.append(f"Player estimate {combination['player_probability']:.0%}; team allocation estimate {combination['allocation_probability']:.0%}; combined research estimate {chance:.0%}.")
                     risks.append("Team allocation uses recent roles; new replacements and unreported roster changes remain uncertain.")
+            if inference and inference.get("changed_inference"):
+                risks.append("Some matchup measurements are missing. Their fitted training averages supply neutral model inputs; this inference correction has not established calibrated scoring chances.")
             candidate_ready = f and f.get("snap_known") and f.get("pbp_known") and f.get("free_data_current")
             candidate_chance = predict(candidate_model, f) if candidate_ready and candidate_model and candidate_model.get("version") == NFL_VERSION else None
             if status in INACTIVE:
@@ -234,6 +239,7 @@ def enrich_desk_rows(db, rows, now=None):
                 "candidate_status": "experimental_research", "reasons": reasons, "risks": risks,
                 "eligible": not blockers, "blockers": blockers,
                 "selection_probability": chance,
+                "probability_inference": inference,
             }
             if chance is not None:
                 usage = dict(row.get("usage") or {})
@@ -253,7 +259,8 @@ def enrich_desk_rows(db, rows, now=None):
                     "validated_play": False, "play_enabled": False, "data_tier": "research",
                     "recommendation_status": "no_bet", "ev_after_haircut": None,
                     "ev": ev_per_dollar(chance, int(row["book_price"])) if row.get("book_price") and abs(row["book_price"]) >= 100 else None,
-                    "reason_codes": list(dict.fromkeys([*prior.get("reason_codes", []), "DESK_EXPERIMENTAL", "PLAY_DISABLED"]))}
+                    "reason_codes": list(dict.fromkeys([*prior.get("reason_codes", []), "DESK_EXPERIMENTAL", "PLAY_DISABLED"])),
+                    **inference_forecast_fields(inference)}
                 row["data_tier"] = "research"
             if kick and kick > now:
                 from spe.models.player_td.selection_safety import assess

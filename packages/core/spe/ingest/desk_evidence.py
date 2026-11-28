@@ -30,7 +30,8 @@ def export(db, output):
     aliases = canonical_team_map([SimpleNamespace(**{**dict(r), "aliases": json.loads(r["aliases"] or "[]") if isinstance(r["aliases"], str) else (r["aliases"] or [])})
         for r in _rows(db, "SELECT team_id,league_id,aliases FROM teams")])
     valid_plays = """WITH valid_plays AS (
-      SELECT p.*,g.league_id,g.kickoff_utc FROM plays p JOIN games g USING(game_id)
+      SELECT p.*,nullif(trim(p.drive_id, ' \t\r\n'), '') as measured_drive_id,
+        g.league_id,g.kickoff_utc FROM plays p JOIN games g USING(game_id)
       WHERE g.status='final' AND g.data_tier NOT IN ('alias','demo')
       AND g.kickoff_utc >= '2023-07-01' AND p.quality_status NOT IN ('invalid','quarantined')
       AND p.offense_id IN (g.home_team_id,g.away_team_id)
@@ -50,10 +51,13 @@ def export(db, output):
         max(observed_at) as observed_at,count(*) as plays,
         avg(case when is_pass IS TRUE and yards>=20 then 1.0 when is_rush IS TRUE and yards>=10 then 1.0 else 0.0 end) as explosive_rate,
         avg(case when abs(score_before_off-score_before_def)<=7 and period<=3 then case when is_pass IS TRUE then 1.0 else 0.0 end end) as neutral_pass_rate,
-        count(distinct case when yardline between 0 and 20 then drive_id end) as red_zone_drives,
-        1.0*sum(case when yardline between 0 and 20 and is_td IS TRUE and is_turnover IS FALSE then 1 else 0 end)/
-          nullif(count(distinct case when yardline between 0 and 20 then drive_id end),0) as red_zone_td_rate,
+        count(distinct case when yardline between 0 and 20 then measured_drive_id end) as red_zone_drives,
+        1.0*sum(case when yardline between 0 and 20 and measured_drive_id is not null
+          and is_td IS TRUE and is_turnover IS FALSE then 1 else 0 end)/
+          nullif(count(distinct case when yardline between 0 and 20 then measured_drive_id end),0) as red_zone_td_rate,
         avg(case when yardline between 0 and 100 then 1.0 else 0.0 end) as field_coverage,
+        avg(case when measured_drive_id is not null then 1.0 else 0.0 end) as drive_coverage,
+        avg(case when game_seconds_remaining is not null then 1.0 else 0.0 end) as clock_coverage,
         avg(case when is_rush IS TRUE then case when rusher_player_id is not null then 1.0 else 0.0 end
              when is_pass IS TRUE and play_type not like '%sack%' then case when receiver_player_id is not null then 1.0 else 0.0 end end) as identity_coverage,
         """ + ",".join(expressions) + " FROM valid_plays GROUP BY game_id,league_id,kickoff_utc,offense_id,defense_id ORDER BY kickoff_utc"
@@ -66,9 +70,9 @@ def export(db, output):
     teams = sorted(unique.values(), key=lambda r:r["kickoff_utc"])
     # Pace uses consecutive offensive snaps in the same drive and quarter only.
     pace = {(r["game_id"],r["team_id"]):r["pace"] for r in _rows(db, valid_plays + """
-      , ordered AS (SELECT game_id,offense_id as team_id,period,drive_id,game_seconds_remaining,
-        lag(game_seconds_remaining) OVER(PARTITION BY game_id,offense_id,period,drive_id ORDER BY game_seconds_remaining DESC) as previous
-        FROM valid_plays WHERE game_seconds_remaining IS NOT NULL AND drive_id IS NOT NULL)
+      , ordered AS (SELECT game_id,offense_id as team_id,period,measured_drive_id,game_seconds_remaining,
+        lag(game_seconds_remaining) OVER(PARTITION BY game_id,offense_id,period,measured_drive_id ORDER BY game_seconds_remaining DESC) as previous
+        FROM valid_plays WHERE game_seconds_remaining IS NOT NULL AND measured_drive_id IS NOT NULL)
       SELECT game_id,team_id,avg(previous-game_seconds_remaining) as pace FROM ordered
       WHERE previous-game_seconds_remaining between 1 and 60 GROUP BY game_id,team_id
     """)}
@@ -88,7 +92,10 @@ def export(db, output):
             prior_off = by_offense[(season,r["team_id"])][-6:]
             off_baseline = weighted(prior_off,kind+"_epa") if len(prior_off)>=2 else None
             r[kind+"_allowed_residual"] = value-off_baseline if value is not None and off_baseline is not None else None
-        if r["field_coverage"] is None or r["field_coverage"]<.98:
+        # COUNT(DISTINCT NULL) is zero, but missing drive identifiers cannot
+        # establish that the offense made zero scoring-area trips.
+        if (r["field_coverage"] is None or r["field_coverage"]<.98
+                or r["drive_coverage"] is None or r["drive_coverage"]<.98):
             r["red_zone_drives"] = r["red_zone_td_rate"] = None
         by_offense[(season,r["team_id"])].append(r)
         by_defense[(season,r["opponent_id"])].append(r)
@@ -136,6 +143,10 @@ def export(db, output):
             payload["players"] = free["players"]
             payload["opportunity_games"] = free["opportunity_games"]
             payload["sources"] = free["sources"]
+            from spe.ingest.free_college import supplement_team_measurements, TEAM_MEASUREMENT_VERSION
+            if free.get('team_measurement_version') == TEAM_MEASUREMENT_VERSION:
+                payload['teams'] = supplement_team_measurements(payload['teams'], free.get('team_measurements', []))
+                payload['team_measurement_version'] = TEAM_MEASUREMENT_VERSION
         situation_path = output / "fbs_situations.json"
         if league == "fbs" and situation_path.exists():
             payload["situations"] = json.loads(situation_path.read_text())["teams"]

@@ -56,8 +56,9 @@ def test_legacy_college_workload_and_goal_line_evidence_support_provisional_rese
     before = deepcopy(row)
     decision = choose([row])['decision']
     case = decision['selected']
-    assert decision['version'] == 'scoring_case_v7'
-    assert decision['selection_kind'] == 'research_candidate'
+    assert decision['version'] == 'scoring_case_v8'
+    assert decision['selection_kind'] == 'forecast_only'
+    assert decision['research_candidate']['player_id'] == row['player_id']
     assert case['football_case']['supported'] and case['evidence_tier'] == 'historical_supported'
     assert case['research_provisional'] and case['research_basis'] == 'point_estimate'
     assert case['research_expected_return'] == pytest.approx(.3)
@@ -96,32 +97,35 @@ def test_college_highest_probability_can_remain_the_research_choice():
     assert decision['selected']['player_id'] == decision['most_likely']['player_id'] == 'favorite'
     assert decision['research_candidate']['player_id'] == 'favorite'
     assert 'highest-probability scorer also leads' in decision['reason']
-    assert decision['comparison']['reason'] == 'point_estimate_return_comparison'
+    assert decision['research_comparison']['reason'] == 'point_estimate_return_comparison'
     assert decision['recommended_bet'] is None
 
 
-def test_college_supported_lower_probability_can_win_the_price_comparison():
+def test_college_supported_lower_probability_can_win_research_without_displacing_main():
     favorite, other = college('favorite', .70, -150), college('other', .55, 160)
     before = deepcopy([favorite, other])
     decision = choose([favorite, other])['decision']
-    assert decision['selected']['player_id'] == 'other'
+    assert decision['selected']['player_id'] == 'favorite'
+    assert decision['research_candidate']['player_id'] == 'other'
     assert decision['most_likely']['player_id'] == 'favorite'
-    assert '+0.430' in decision['comparison']['text'] and 'unvalidated point estimate' in decision['comparison']['text']
+    assert '+0.430' in decision['research_comparison']['text'] and 'unvalidated point estimate' in decision['research_comparison']['text']
+    assert decision['comparison']['reason'] == 'baseline_retained_without_approved_bet'
     assert [favorite, other] == before
 
 
 @pytest.mark.parametrize('alternative_price,expected', [(150,'favorite'), (160,'alternative')])
-def test_equal_support_requires_material_price_improvement_to_give_up_scoring_chance(alternative_price, expected):
+def test_equal_support_materiality_changes_only_the_research_challenger(alternative_price, expected):
     favorite = college('favorite', .6, 100)
     alternative = college('alternative', .5, alternative_price)
     decision = choose([favorite, alternative])['decision']
-    assert decision['selected']['player_id'] == expected
+    assert decision['selected']['player_id'] == 'favorite'
+    assert decision['research_candidate']['player_id'] == expected
     if expected == 'favorite':
-        assert decision['comparison']['reason'] == 'higher_probability_small_price_difference'
+        assert decision['research_comparison']['reason'] == 'higher_probability_small_price_difference'
     assert decision['primary_research_policy']['same_support_return_materiality'] == .10
 
 
-def test_runner_up_uses_the_same_materiality_preference_as_the_main_choice():
+def test_research_runner_uses_the_same_materiality_preference_as_the_research_choice():
     best = college('best', .60, 150)
     higher_return = college('higher_return', .40, 250)
     higher_chance = college('higher_chance', .50, 170)
@@ -130,12 +134,13 @@ def test_runner_up_uses_the_same_materiality_preference_as_the_main_choice():
     # Among the remaining candidates, +0.40 versus +0.35 is not enough to
     # sacrifice ten percentage points of scoring chance under the same rule.
     assert decision['runner_up']['player_id'] == 'higher_chance'
+    assert decision['research_runner_up']['player_id'] == 'higher_chance'
     assert decision['comparison']['player_id'] == 'higher_chance'
     assert decision['value_candidate']['player_id'] == 'higher_chance'
     alternate = decision['value_candidate']['customer']['comparison']
     assert alternate['heading'] == 'Why best remains the main choice'
-    assert 'price comparison favors best' in alternate['text']
-    assert 'price comparison favors higher_chance' not in alternate['text']
+    assert 'remains the original eligible scorer forecast' in alternate['text']
+    assert 'price comparison favors' not in alternate['text']
 
 
 def test_approved_favorite_does_not_claim_to_lead_a_distinct_research_comparison():
@@ -186,11 +191,13 @@ def test_current_scoring_role_can_beat_a_larger_unvalidated_edge_from_older_evid
     current = college('current', .45, 140, recent=True)
     older = college('older', .60, 200)
     decision = choose([current, older])['decision']
-    assert decision['selected']['player_id'] == 'current'
+    assert decision['selected']['player_id'] == 'older'
+    challenger = decision['research_candidate']
+    assert challenger['player_id'] == 'current'
     assert decision['most_likely']['player_id'] == 'older'
-    assert decision['selected']['research_expected_return'] < decision['runner_up']['research_expected_return']
-    assert decision['comparison']['reason'] == 'better_current_scoring_area_evidence'
-    assert decision['selected']['probability'] == .45
+    assert challenger['research_expected_return'] < decision['research_runner_up']['research_expected_return']
+    assert decision['research_comparison']['reason'] == 'better_current_scoring_area_evidence'
+    assert challenger['probability'] == .45
 
 
 def test_verified_college_matchup_can_justify_an_alternative_without_probability_bonus():
@@ -201,12 +208,14 @@ def test_verified_college_matchup_can_justify_an_alternative_without_probability
             {'channel':'rush', 'allowed_percentile':.80, 'defenses':140, 'games':6, 'epa_allowed':.20}]}
     before = deepcopy([favorite, matchup])
     decision = choose([favorite, matchup])['decision']
-    assert decision['selected']['player_id'] == 'matchup'
+    assert decision['selected']['player_id'] == 'favorite'
+    challenger = decision['research_candidate']
+    assert challenger['player_id'] == 'matchup'
     assert decision['most_likely']['player_id'] == 'favorite'
-    assert decision['selected']['research_expected_return'] < decision['runner_up']['research_expected_return']
-    assert decision['comparison']['reason'] == 'supported_opponent_matchup'
-    assert decision['selected']['research_rank']['advantages'] == ['opponent_channel_benchmark']
-    assert any('EPA' in reason['text'] for reason in decision['selected']['football_case']['reasons'])
+    assert challenger['research_expected_return'] < decision['research_runner_up']['research_expected_return']
+    assert decision['research_comparison']['reason'] == 'supported_opponent_matchup'
+    assert challenger['research_rank']['advantages'] == ['opponent_channel_benchmark']
+    assert any('EPA' in reason['text'] for reason in challenger['football_case']['reasons'])
     assert [favorite, matchup] == before
 
 
@@ -214,20 +223,24 @@ def test_large_raw_opponent_touchdown_average_does_not_create_a_benchmark_advant
     first, second = college('first', .5, 160), college('second', .5, 150)
     second['desk_analysis']['features']['opp_position_td'] = 9.
     decision = choose([first, second])['decision']
-    assert decision['selected']['player_id'] == 'first'
-    assert not decision['runner_up']['football_case']['matchup_supported']
+    assert decision['research_candidate']['player_id'] == 'first'
+    assert not next(case for case in decision['alternatives'] if case['player_id'] == 'second')['football_case']['matchup_supported']
 
 
-def test_research_explains_displacing_the_true_favorite_even_when_runner_is_different():
+def test_research_explains_challenging_the_favorite_without_displacing_it():
     favorite = college('favorite', .75, -400)
     best, runner = college('best', .55, 160), college('runner', .5, 160)
     decision = choose([favorite, best, runner])['decision']
-    assert decision['selected']['player_id'] == 'best'
-    assert decision['runner_up']['player_id'] == 'runner'
-    assert decision['comparison']['player_id'] == 'runner'
-    assert decision['most_likely_comparison']['player_id'] == 'favorite'
-    assert 'does not beat' in decision['most_likely_comparison']['text']
-    assert decision['selected']['most_likely_comparison'] == decision['most_likely_comparison']
+    assert decision['selected']['player_id'] == 'favorite'
+    assert decision['runner_up']['player_id'] == 'best'
+    assert decision['comparison']['player_id'] == 'best'
+    assert decision['most_likely_comparison'] is None
+    challenger = decision['research_candidate']
+    assert challenger['player_id'] == 'best'
+    assert decision['research_runner_up']['player_id'] == 'runner'
+    assert decision['research_comparison']['player_id'] == 'runner'
+    assert challenger['most_likely_comparison']['player_id'] == 'favorite'
+    assert 'does not beat' in challenger['most_likely_comparison']['text']
 
 
 def test_long_price_and_ordinary_workload_cannot_create_a_supported_football_case():

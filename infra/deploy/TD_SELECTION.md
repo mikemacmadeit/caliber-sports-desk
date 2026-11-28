@@ -8,7 +8,7 @@ or a larger numerical edge alone is insufficient.
 
 ## Decision contract
 
-`scoring_case_v7` preserves these distinct fields (v6 receipts remain readable):
+`scoring_case_v8` preserves these distinct fields (v6/v7 receipts remain readable):
 
 | Field | Purpose |
 | --- | --- |
@@ -16,7 +16,7 @@ or a larger numerical edge alone is insufficient.
 | `baseline_selected` | The original college v6 highest-chance forecast, or the prior NFL role-supported forecast, frozen for fair comparison. |
 | `research_candidate` | The proposed role, matchup and price choice before model approval. |
 | `recommended_bet` | A qualified recommendation, or null when the evidence/model gates do not permit a bet. |
-| `selected` | The displayed recommendation, research candidate, or forecast fallback, with its status visible. |
+| `selected` | The qualified recommendation or original eligible baseline forecast; unapproved research cannot replace the headline. |
 | `runner_up` | A distinct alternative when supported; it is not a requirement to force a second bet. |
 
 Football evidence uses recorded goal-line carries, scoring-area receiving work,
@@ -24,6 +24,17 @@ role continuity, opponent results against the relevant scoring path, and support
 quarterback/game context. Missing coverage-shell, individual-corner and upcoming
 play-call information must remain missing. A matchup already included in the
 forecast must not receive a second unexplained probability bonus.
+
+Version 8 retains the original eligible forecast when no qualified recommendation
+exists. Rejecting a favorite's price produces a no-bet assessment, not an automatic
+switch to a lower-probability player. The separate `research_candidate`,
+`research_runner_up`, and `research_comparison` retain the challenger and its
+evidence. `headline_policy` records why research was not promoted. Known inactive
+players are excluded from both the baseline and challenger pools.
+
+This corrects v7's use of an unvalidated research ranking as the main card. Passing
+implementation tests does not validate the editorial ranking or establish better
+prediction performance. The frozen November 28 v7 replay remains unchanged.
 
 The research rank and scenario low/high values are not probabilities learned from
 new evidence or statistical confidence intervals. The existing NFL v11 candidate
@@ -56,7 +67,7 @@ at least eight defenses, and the opponent is at or above the 75th percentile for
 EPA allowed. That is a broad rushing/passing matchup, not evidence about coverage
 shells, particular defenders, goal-line packages or position-specific TD rates.
 
-The primary college research card requires a fresh, source-timestamped quote,
+The separate college research challenger requires a fresh, source-timestamped quote,
 supported football evidence, and positive estimated return. Declared editorial
 limits exclude prices longer than +500, unvalidated estimates below 35%, and
 prices of -200 or shorter with less than three percentage points of model edge.
@@ -82,7 +93,7 @@ altering its original receipt.
 Approved bets still require confirmed availability, repeated recent scoring-area
 work, approved model/simulation gates and a validated FBS scenario with positive
 conservative return. A research choice never contributes profit or ROI to the
-approved betting record. Old prospective caches refresh to v7 before kickoff;
+approved betting record. Old prospective caches refresh to v8 before kickoff;
 started games retain their original saved picks. Retrospective reruns write
 separate research reports.
 
@@ -99,6 +110,12 @@ carry `schema_version: td_decision_receipt_v1`, explicit prospective markers,
 game/league, capture time, information cutoff, scheduled kickoff, base-model hash,
 simulation configuration and calibration hashes, policy version, and original
 candidate forecasts/quotes. Saving a receipt does not authorize a bet.
+
+The probability chain also records `inference_policy_version` and
+`inference_policy_sha256`. Every candidate and its nested inference diagnostics
+must agree. Legacy receipts without this metadata stay separate from corrected
+inference even when their fitted model weights match. The missing-input repair,
+source coverage and cache rules are documented in [TD_PROBABILITY_QUALITY.md](TD_PROBABILITY_QUALITY.md).
 
 Only receipts with `data_cutoff <= captured_at < kickoff_utc` are evaluated.
 Candidate model hashes and cutoff times must agree with the envelope. Simulation

@@ -36,12 +36,15 @@ def save_candidates(db, game, rows, selected, now, model_sha, challenger=None, *
             'desk_analysis':{'features':analysis.get('features'), 'combination':analysis.get('combination'),
                 'scouting_inputs':analysis.get('scouting_inputs'), 'vacated_workload':analysis.get('vacated_workload'),
                 'fitted_feature_names':analysis.get('fitted_feature_names'), 'simulation':analysis.get('simulation'),
+                'probability_inference':analysis.get('probability_inference'),
                 'current_context':{k:context.get(k) for k in ('availability','depth','weather','nflverse_context','personnel')}}}))
     decision = (selected or {}).get('decision') or {}
     policy_version = decision.get('version') or (selected or {}).get('selection_version')
     simulation_active = (simulation or {}).get('status') == 'active'
     config_hash = hashlib.sha256(json.dumps(simulation_config, sort_keys=True, separators=(',',':'), allow_nan=False).encode()).hexdigest() if simulation_active else None
-    chain = {'base_model_sha256':model_sha, 'policy_version':policy_version,
+    from spe.models.player_td.decision_evaluation import inference_chain
+    inference = inference_chain(candidates)
+    chain = {'base_model_sha256':model_sha, 'policy_version':policy_version, **inference,
              'simulation_version':(simulation or {}).get('version') if (simulation or {}).get('status') == 'active' else None,
              'simulation_status':(simulation or {}).get('status'),
              'simulation_config_sha256':config_hash,
@@ -63,7 +66,7 @@ def save_candidates(db, game, rows, selected, now, model_sha, challenger=None, *
              'note':'Last saved candidate list before kickoff. Outcomes are excluded. Missing future participation is not automatically a loss.'}
     # Preserve every versioned issued decision independently of the refreshable latest
     # snapshot. Repeated calls with identical content cannot overwrite a receipt.
-    if policy_version in {'scoring_case_v6', 'scoring_case_v7'}:
+    if policy_version in {'scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'}:
         if not cutoffs or not all(cutoffs):
             raise ValueError('A versioned decision requires a cutoff for every candidate')
         completed=as_utc((simulation or {}).get('completed_at'))

@@ -14,7 +14,7 @@ from spe.integrity.assignments import canonical_team_map
 from spe.market.odds import american_to_implied
 from spe.models.player_td.desk_combined import AllocationHistory, INACTIVE, combined_prediction, load_combined_model
 from spe.models.player_td.desk_live import load_history
-from spe.models.player_td.desk_opportunity import OpportunityHistory, canonical_team, prepare_history
+from spe.models.player_td.desk_opportunity import OpportunityHistory, canonical_team, prepare_history, inference_signature
 from spe.models.player_td.desk_market import context_for_game, market_features, market_pick_eligible
 
 ZONE = ZoneInfo("America/Chicago")
@@ -125,7 +125,44 @@ def saved_day_card(db, date, league="all", *, now=None):
     card = deepcopy(payload)
     card["updated_at"] = as_utc(saved.updated_at).isoformat() if getattr(saved, "updated_at", None) else None
     _refresh_card_grades(db, card)
-    return _withhold_current_absences(db, card, as_utc(now) or datetime.now(UTC))
+    moment = as_utc(now) or datetime.now(UTC)
+    card = _withhold_current_absences(db, card, moment)
+    return _withhold_outdated_inference(card, date, moment)
+
+
+def _withhold_outdated_inference(card, date, now):
+    """Response-only invalidation; refreshes belong to the scheduled worker."""
+    upcoming = [r for r in card["rows"] if as_utc(r.get("kickoff_utc"))
+                and as_utc(r["kickoff_utc"]) > now
+                and r.get("game_status", "scheduled") in {"scheduled", "preview", "pregame"}]
+    if not upcoming:
+        return card
+    contracts, withheld = {}, set()
+    unavailable = {r["game_id"]: r for r in card.get("unavailable_games") or []}
+    for row in upcoming:
+        league = row.get("league_id")
+        if league not in contracts:
+            requested = requested_retrain(date, league)
+            model = (load_combined_model(league, research_candidate=not requested.get("use_validated_model", False),
+                         version=requested["version"]) if requested else load_combined_model(league))
+            if requested and model and model.get("artifact_sha256") != requested.get("artifact_sha256"):
+                model = None
+            contracts[league] = inference_signature(model) if model else None
+        contract = contracts[league]
+        forecast = row.get("forecast") or {}
+        if contract and all(forecast.get(k) == v for k, v in contract.items()):
+            continue
+        withheld.add(row["game_id"])
+        unavailable[row["game_id"]] = {"game_id": row["game_id"], "status": "queued",
+            "reason": "Forecast update queued: the saved probability uses an earlier or unavailable inference policy."}
+    if withheld:
+        card["rows"] = [r for r in card["rows"] if r["game_id"] not in withheld]
+        card["unavailable_games"] = list(unavailable.values())
+        card["inference_refresh_pending"] = len(withheld)
+        card["coverage"] = {**(card.get("coverage") or {}),
+                            "available_picks": len(card["rows"]), "inference_refresh_pending": len(withheld)}
+        card["decision_record"] = _decision_record(card["rows"])
+    return card
 
 
 def _withhold_current_absences(db, card, now):
@@ -154,7 +191,7 @@ def _withhold_current_absences(db, card, now):
                 'reason':'Saved pick withheld after a reported absence; replacement update queued.'}
             continue
         decision = row.get('decision') or {}
-        research_blocked = unresolved.get(row['game_id'],set()) if decision.get('version') in {'scoring_case_v6','scoring_case_v7'} else set()
+        research_blocked = unresolved.get(row['game_id'],set()) if decision.get('version') in {'scoring_case_v6','scoring_case_v7','scoring_case_v8'} else set()
         research = decision.get('research_candidate') or {}
         if not decision.get('recommended_bet') and research.get('player_id') == row.get('player_id') and row.get('player_id') in research_blocked:
             unavailable[row['game_id']] = {'game_id':row['game_id'],
@@ -180,7 +217,7 @@ def _current_recommendations(db, card, now, reports):
     """Response-only actionability; original recommendation odds stay immutable."""
     from spe.models.player_td.availability_status import resolved_reports
     from spe.models.player_td.decision_quotes import fresh_offers
-    pending = [r for r in card['rows'] if (r.get('decision') or {}).get('version') in {'scoring_case_v6', 'scoring_case_v7'}
+    pending = [r for r in card['rows'] if (r.get('decision') or {}).get('version') in {'scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'}
                and (r.get('decision') or {}).get('recommended_bet') and as_utc(r.get('kickoff_utc'))
                and as_utc(r['kickoff_utc']) > now]
     if not pending:
@@ -533,14 +570,18 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                 if reconstructed:
                     cache_key = f"corrected-inputs-v1:{game.game_id}:{model['artifact_sha256']}:{retrain.get('input_revision', 1)}"
                 saved = db.get(BoardSnapshot, cache_key)
+                inference_contract = inference_signature(model)
+                matching_inference = bool(saved and all(
+                    (saved.payload or {}).get(k) == v for k, v in inference_contract.items()))
                 reuse_recent = bool(checkpoint and saved and as_utc(saved.updated_at) > now-timedelta(minutes=15)
+                    and matching_inference
                     and (saved.payload or {}).get('model_artifact_sha256') == model['artifact_sha256']
                     and (saved.payload or {}).get('input_versions') == input_versions
                     and (not (prospective or str(model.get('decision_engine', '')).startswith('scoring_case_'))
                          or (((saved.payload or {}).get('row') or {}).get('decision') or {}).get('version') == selection_version))
-                chosen = (saved.payload or {}).get("row") if saved and (kick <= now or cached_only or reuse_recent) else None
-                if cached_only and not (saved and (saved.payload or {}).get('evaluated')):
-                    unavailable.append({'game_id':game.game_id, 'reason':'No saved pick for this model yet; update queued.'})
+                chosen = (saved.payload or {}).get("row") if saved and (kick <= now or (cached_only and matching_inference) or reuse_recent) else None
+                if cached_only and not (saved and (saved.payload or {}).get('evaluated') and matching_inference):
+                    unavailable.append({'game_id':game.game_id, 'reason':'No saved pick for the current inference policy yet; forecast update queued.', 'status':'queued'})
                     continue
                 if (cached_only or reuse_recent) and chosen and kick > now:
                     # Saved probabilities can load without a full model run. A new out
@@ -656,6 +697,8 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                             f = candidate['features']
                             f.update(market_features(context, home, model.get("market_total_trained", True)))
                             combined = combined_prediction(model, f, allocation, pid)
+                            from spe.models.player_td.desk_opportunity import inference_forecast_fields
+                            inference = combined.get("inference_diagnostics")
                             if research_model and research_model.get('scoring_paths'):
                                 from spe.models.player_td.matchup_research import attach_unfitted_research
                                 combined=attach_unfitted_research(combined,allocation,pid,research_model['artifact_sha256'])
@@ -664,6 +707,8 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                                 qb['name'] = players[qb['player_id']].name
                             from spe.models.player_td.desk_evidence import explanations, current_context
                             evidence_reasons, evidence_risks = explanations(f)
+                            if inference and inference.get("changed_inference"):
+                                evidence_risks.append('Missing matchup measurements use fitted training averages as neutral model inputs. This changed inference has not established calibrated scoring chances.')
                             if reconstructed:
                                 evidence_risks.append('Reconstructed pregame research: uses prior-game boxes and officially published pre-kickoff reports collected later. Not information our system demonstrably held before kickoff.')
                             if model.get('role_features'):
@@ -688,8 +733,10 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                                     "research_only": not bool(model.get('live_enabled') and model.get('validation',{}).get('promotion_gate_passed')),
                                     "play_enabled": bool(model.get('live_enabled') and model.get('validation',{}).get('promotion_gate_passed')),
                                     "simulation_gate_passed": False,
-                                    "prediction_as_of": now.isoformat(), "data_cutoff": cutoff.isoformat()},
+                                    "prediction_as_of": now.isoformat(), "data_cutoff": cutoff.isoformat(),
+                                    **inference_forecast_fields(inference)},
                                 "desk_analysis": {"combination": combined, "combination_status": "active",
+                                    "probability_inference": inference,
                                     "scouting_inputs": scouting_inputs, "vacated_workload": vacated_workload,
                                     "fitted_feature_names": fitted_fields,
                                     "market_total_active": bool(model.get('market_total_trained') or model.get('scorer_model',{}).get('uses_market_totals')),
@@ -752,6 +799,7 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                                     simulation=simulation_run, simulation_config=(retrain or {}).get('simulation'))
                     from spe.models.player_td.selection_safety import POLICY_VERSION
                     payload = {"row": chosen, "evaluated": True, "selection_version": SELECTION_VERSION,
+                               **inference_contract,
                                "input_versions": input_versions,
                                "model_version": model['version'], "model_artifact_sha256": model['artifact_sha256'],
                                "selection_blockers": sorted({b for c in candidates for b in (c.get('selection_safety') or {}).get('blockers',[])}),

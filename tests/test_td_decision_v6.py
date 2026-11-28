@@ -42,7 +42,7 @@ def test_research_approval_flags_cannot_be_bypassed_by_attractive_price(flags):
     assert decision['selected']['price_supported']
     assert not decision['selected']['bet_qualified']
     assert decision['selected']['qualification_blockers']
-    assert decision['no_bet_reason'] and build(pick)['label'] == 'Research pick'
+    assert decision['no_bet_reason'] and build(pick)['label'] == 'Scorer forecast'
 
 
 def test_simulation_needs_approval_of_the_combined_model_and_simulator():

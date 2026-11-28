@@ -18,6 +18,7 @@ BOOTSTRAP_DRAWS = 1000
 LANES = ("baseline_selected", "research_candidate", "recommended_bet", "most_likely", "selected")
 CHAIN_FIELDS = ("base_model_sha256", "simulation_version", "simulation_config_sha256",
                 "simulation_calibration_sha256", "policy_version")
+INFERENCE_CHAIN_FIELDS = ("inference_policy_version", "inference_policy_sha256")
 
 
 def timestamp(value):
@@ -38,6 +39,55 @@ def sha256(value):
 
 def _hash(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def _inference_policy(source, error):
+    """Absence means legacy/unspecified; partial or null declarations do not."""
+    if not any(key in source for key in INFERENCE_CHAIN_FIELDS):
+        return None
+    version, digest = (source.get(key) for key in INFERENCE_CHAIN_FIELDS)
+    if not isinstance(version, str) or not version.strip() or not _hash(digest):
+        raise ValueError(error)
+    return version, digest
+
+
+def inference_chain(candidates):
+    """Require one honest inference identity across the entire frozen universe.
+
+    Fitted weights alone do not identify predictions when missing-input handling
+    changes. Legacy captures without any declared inference metadata remain
+    readable, but cannot be pooled with a declared inference policy.
+    """
+    identities = set()
+    for row in candidates:
+        forecast = row.get('forecast') or {}
+        identity = _inference_policy(forecast, 'invalid_candidate_inference_policy')
+        analysis = row.get('desk_analysis') or {}
+        combination = analysis.get('combination') or {}
+        diagnostics = [forecast.get('probability_inference'), analysis.get('probability_inference'),
+                       combination.get('inference_diagnostics')]
+        has_diagnostic = False
+        while diagnostics:
+            diagnostic = diagnostics.pop()
+            if diagnostic is None:
+                continue
+            if not isinstance(diagnostic, dict):
+                raise ValueError('invalid_candidate_inference_diagnostic')
+            if not diagnostic:
+                continue
+            has_diagnostic = True
+            if identity is None:
+                raise ValueError('missing_candidate_inference_policy')
+            if (diagnostic.get('version'), diagnostic.get('policy_sha256')) != identity:
+                raise ValueError('candidate_inference_diagnostic_mismatch')
+            diagnostics.extend(diagnostic.get(key) for key in ('player', 'team'))
+        if identity is not None and not has_diagnostic:
+            raise ValueError('missing_candidate_inference_diagnostic')
+        identities.add(identity)
+    if len(identities) > 1:
+        raise ValueError('mixed_candidate_inference_policies')
+    identity = next(iter(identities), None)
+    return dict(zip(INFERENCE_CHAIN_FIELDS, identity)) if identity else {}
 
 
 def _receipt_error(receipt, now, expected_model_sha256):
@@ -66,7 +116,7 @@ def _receipt_error(receipt, now, expected_model_sha256):
         return "incomplete_probability_chain"
     decision = receipt.get("decision") or {}
     policy = receipt.get("policy_version")
-    if policy not in {"scoring_case_v6", "scoring_case_v7"} or chain.get("policy_version") != policy or decision.get("version") != policy:
+    if policy not in {"scoring_case_v6", "scoring_case_v7", "scoring_case_v8"} or chain.get("policy_version") != policy or decision.get("version") != policy:
         return "missing_or_mismatched_selection_policy"
     simulation = receipt.get("simulation") or {}
     if chain["simulation_version"]:
@@ -90,6 +140,14 @@ def _receipt_error(receipt, now, expected_model_sha256):
     candidates = receipt.get("candidates")
     if not isinstance(candidates, list) or not candidates:
         return "empty_candidate_universe"
+    try:
+        candidate_inference = inference_chain(candidates)
+        declared_inference = _inference_policy(chain, 'invalid_inference_probability_chain')
+    except ValueError as error:
+        return str(error)
+    expected_inference = tuple(candidate_inference[key] for key in INFERENCE_CHAIN_FIELDS) if candidate_inference else None
+    if declared_inference != expected_inference:
+        return 'candidate_inference_chain_mismatch'
     seen, cutoffs = {}, []
     for row in candidates:
         if not isinstance(row, dict) or not row.get("player_id") or row["player_id"] in seen:
@@ -304,13 +362,16 @@ def evaluate(receipts, outcomes, *, now=None, expected_model_sha256=None, fit_ca
             excluded[error] += 1
             continue
         chain = receipt["probability_chain"]
-        key = (receipt["league_id"], receipt["game_id"], *(chain[k] for k in CHAIN_FIELDS))
+        key = (receipt["league_id"], receipt["game_id"], *(chain[k] for k in CHAIN_FIELDS),
+               *(chain.get(k) for k in INFERENCE_CHAIN_FIELDS))
         rank = (timestamp(receipt["captured_at"]), sha256({k: v for k, v in receipt.items() if k != "observed_game"}))
         if key not in best or rank > best[key][0]:
             best[key] = (rank, receipt)
     groups = defaultdict(list)
     for _, receipt in best.values():
-        key = (receipt["league_id"], *(receipt["probability_chain"][k] for k in CHAIN_FIELDS))
+        chain = receipt["probability_chain"]
+        key = (receipt["league_id"], *(chain[k] for k in CHAIN_FIELDS),
+               *(chain.get(k) for k in INFERENCE_CHAIN_FIELDS))
         groups[key].append(receipt)
     reports = []
     for _, group in sorted(groups.items(), key=lambda item: repr(item[0])):
@@ -368,7 +429,7 @@ def evaluate(receipts, outcomes, *, now=None, expected_model_sha256=None, fit_ca
             "excluded_receipts": dict(excluded), "groups": reports, "promotion_performed": False,
             "profitability_established": False,
             "coverage_scope": "Games with a valid frozen candidate universe and named baseline/most-likely selection. Games with no eligible baseline are excluded; this is not total scheduled-game coverage.",
-            "method": "Latest pregame receipt per league, game, exact model/simulation/calibration/selection chain, chosen without outcomes. No historical choices or prices reconstructed.",
+            "method": "Latest pregame receipt per league, game, exact model/inference/simulation/calibration/selection chain, chosen without outcomes. Legacy unspecified inference stays separate. No historical choices or prices reconstructed.",
             "limitations": ["Hypothetical flat one-unit risk per selection; void stakes returned. No actual executions, limits, slippage, fees or bankroll compounding.",
                 "Policy returns describe different selection coverage. Paired comparison uses only the same games with both original fresh prices and resolved outcomes.",
                 "Full-candidate calibration measures the entire frozen universe; selected-only calibration must not be presented as model-wide improvement.",

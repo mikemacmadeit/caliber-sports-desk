@@ -11,7 +11,7 @@ from spe.db.base import as_utc
 from spe.models.player_td.scorer_eligibility import exclusions
 from spe.models.player_td.scorer_value import quote_value, reference_quote
 
-VERSION = 'scoring_case_v7'
+VERSION = 'scoring_case_v8'
 COLLEGE_SHORT_PRICE = -200
 COLLEGE_SHORT_PRICE_MIN_EDGE = .03
 COLLEGE_PRIMARY_MAX_PRICE = 500
@@ -85,13 +85,23 @@ def evaluate(row):
     forecast = row['forecast']; p = forecast['p_estimate']
     college = row.get('league_id') == 'fbs'
     analysis = row.get('desk_analysis') or {}
-    path = (analysis.get('combination') or {}).get('scoring_paths') or {}
+    combination = analysis.get('combination') or {}
+    path = combination.get('scoring_paths') or {}
+    inference_sources = [combination.get('inference_diagnostics') or {},
+                         forecast.get('probability_inference') or {},
+                         analysis.get('probability_inference') or {}]
+    inference = next((value for value in inference_sources if value), {})
+    changed_inference = any(value.get('changed_inference') is True or
+                            value.get('validation_status') == 'unvalidated_missing_feature_inference'
+                            for value in inference_sources)
     context = analysis.get('current_context') or {}
     simulation = analysis.get('simulation') or {}
     quote = quote_value(row, require_source=True)
     valid_range = (all(_probability(path.get(k)) for k in ('probability_low', 'probability_high', 'baseline_probability'))
                    and path['probability_low'] <= path['probability_high'])
-    active = path.get('status') == 'active' and valid_range
+    # A previously approved artifact/range cannot validate a changed inference
+    # policy merely because the model hash and old forecast flags still match.
+    active = path.get('status') == 'active' and valid_range and not changed_inference
     if college:
         active = active and path.get('league_id') == 'fbs' and path.get('calibration_gate_passed') is True
     low = min(p, path['probability_low'], path['baseline_probability']) if active else None
@@ -120,6 +130,8 @@ def evaluate(row):
     availability_blockers = list(availability['reasons'])
     research_availability = _college_research_availability(row, availability) if college else availability_blockers
     probability_blockers = []
+    if changed_inference:
+        probability_blockers.append('The changed missing-feature inference policy has not passed probability validation')
     if not active:
         probability_blockers.append('A validated FBS scoring scenario range is unavailable' if college
                                     else 'A valid measured scoring-path scenario range is unavailable')
@@ -148,6 +160,8 @@ def evaluate(row):
     evidence_blockers = list(dict.fromkeys(football_blockers + research_availability + price_blockers + primary_blockers
                                           + ([] if college else probability_blockers)))
     approval_blockers = []
+    if changed_inference:
+        approval_blockers.append('Approval of the previous model does not approve the changed missing-feature inference policy')
     if row.get('retrospective') is True or forecast.get('retrospective') is True:
         approval_blockers.append('A historical replay cannot be a current betting recommendation')
     if forecast.get('model_gate_passed') is not True or 'model_failed_validation' in (row.get('selection_safety') or {}).get('blockers', []):
@@ -183,6 +197,7 @@ def evaluate(row):
         'league_id':row.get('league_id'), 'research_basis':research_basis, 'research_expected_return':research_return,
         'research_provisional':college and bool(availability_blockers), 'evidence_tier':football.get('evidence_tier'),
         'football_case':football, 'research_rank':research, 'research':path.get('research'),
+        'inference_diagnostics':deepcopy(inference) if inference else None,
         'reference_quote':reference_quote(row), 'minimum_american':minimum,
         'readiness':availability, 'evidence':evidence, 'main_risk':main_risk,
         'eligibility_inputs':{'features':{k:analysis.get('features',{}).get(k)
@@ -270,8 +285,11 @@ def _comparison(selected, other, kind):
         if selected.get('research_provisional'):
             text += ' Playing status is unconfirmed, so this research choice is provisional.'
     else:
-        reason = 'highest_probability_no_qualified_bet'
-        text = f"{selected['name']} has the higher scoring estimate ({selected['probability']:.0%} versus {other['probability']:.0%}). The forecast alone is not a betting recommendation."
+        reason = 'baseline_retained_without_approved_bet'
+        text = (f"{selected['name']} remains the original eligible scorer forecast ({selected['probability']:.0%}, "
+                f"versus {other['probability']:.0%} for {other['name']}). The role-and-price research rule has not "
+                'demonstrated an improvement on untouched pregame decisions, so it cannot replace this forecast. '
+                'An unattractive price means no bet; it does not establish that another player is a better pick.')
     return {'player_id':other['player_id'], 'name':other['name'], 'reason':reason, 'text':text}
 
 
@@ -290,14 +308,26 @@ def choose(rows):
     approved_pool = sorted((c for c in research_pool if c['bet_qualified']), key=_bet_rank, reverse=True)
     recommended = approved_pool[0] if approved_pool else None
     research = _research_pick(research_pool)
-    selected = recommended or research or most_likely
-    kind = 'recommended_bet' if recommended else 'research_candidate' if research else 'forecast_only'
+    # Research ranking and a production decision are different policies. A
+    # larger return from an unvalidated point estimate is not evidence that
+    # replacing the original scorer improves the card. Preserve the eligible
+    # baseline unless a candidate passes every existing betting approval gate.
+    selected = recommended or baseline
+    kind = 'recommended_bet' if recommended else 'forecast_only'
+    research_runner = _research_pick([c for c in research_pool
+                                     if research and c['player_id'] != research['player_id']])
+    research_comparison = _comparison(research, research_runner, 'research_candidate') if research else None
+    research_favorite_comparison = (_comparison(research, most_likely, 'research_candidate')
+                                   if research and research['player_id'] != most_likely['player_id'] else None)
+    if research:
+        research = {**research, 'comparison':research_comparison,
+                    'most_likely_comparison':research_favorite_comparison}
     remaining_research = [c for c in research_pool if c['player_id'] != selected['player_id']]
     if recommended:
         runner = next((c for c in approved_pool if c['player_id'] != selected['player_id']), None)
     elif research:
-        # The same materiality preference that chooses the main college case
-        # must choose its next alternative; raw EV order is a different rule.
+        # The challenger remains visible beside the retained forecast. This
+        # does not promote the research ranking to the production main card.
         runner = _research_pick(remaining_research)
     else:
         runner = max((c for c in cases.values() if c['player_id'] != selected['player_id']), key=probability_rank, default=None)
@@ -325,11 +355,10 @@ def choose(rows):
             alternate['cautions'].append('Next-highest eligible scoring estimate; a distinct matchup advantage has not been established')
     no_bet = None if recommended else 'No approved bet: '+'; '.join(selected['qualification_blockers'])+'.'
     reason = ('The supported scoring role and verified availability meet a fresh saved price with the highest conservative expected return among approved candidates.' if recommended else
-              ('The college research choice follows measured scoring-role evidence, any verified matchup advantage, and the fresh saved price. '
-               'The price comparison uses an unvalidated point estimate; it is not an approved betting recommendation.')
-              if research and research['research_basis'] == 'point_estimate' else
-              'This is the strongest role-and-price research case under the saved conservative scenario. It has not qualified as a betting recommendation.' if research else
-              'No candidate passes the betting requirements. This is the highest available scoring forecast; no bet is recommended.')
+              'The original eligible scorer forecast remains the main card. The role-and-price research rule has not demonstrated an improvement on untouched pregame decisions. '
+              'A price rejection means no bet; it does not justify substituting a different player, and no bet is recommended.')
+    if not recommended and research and research['player_id'] != selected['player_id']:
+        reason += f" {research['name']} remains a separate research challenger, not a promoted main pick."
     if research and research['player_id'] == selected['player_id'] == most_likely['player_id']:
         reason += ' The highest-probability scorer also leads this research comparison.'
     decision = {'version':VERSION, 'status':'recommended_bet' if recommended else 'research_only' if research else 'pass',
@@ -337,6 +366,11 @@ def choose(rows):
         'most_likely':most_likely, 'baseline_selected':baseline, 'recommended_bet':recommended,
         'baseline_policy':'original_v6_college_forecast' if college_game else 'original_role_supported_forecast',
         'research_candidate':research, 'selected':selected, 'runner_up':runner, 'comparison':comparison,
+        'research_runner_up':research_runner, 'research_comparison':research_comparison,
+        'headline_policy':{'version':'approved_bet_else_original_forecast_v1',
+            'status':'approved_bet' if recommended else 'baseline_retained',
+            'research_promotion_allowed':False,
+            'note':'Research stays separate until the probability estimates and selection rule demonstrate improvement on untouched pregame decisions. Existing betting approval gates remain required.'},
         'most_likely_comparison':most_likely_comparison,
         'value_candidate':alternate, 'eligible_candidates':len(eligible),
         'price_supported_candidates':sum(c['price_supported'] for c in cases.values()), 'qualified_candidates':len(approved_pool),
@@ -348,8 +382,8 @@ def choose(rows):
             'minimum_unvalidated_probability':COLLEGE_PRIMARY_MIN_PROBABILITY,
             'short_price_threshold':COLLEGE_SHORT_PRICE, 'minimum_short_price_edge':COLLEGE_SHORT_PRICE_MIN_EDGE,
             'same_support_return_materiality':COLLEGE_RETURN_MATERIALITY,
-            'note':'Declared main-card editorial preferences, not fitted probability adjustments or validated optimal betting thresholds.'} if college_game else None),
-        'policy':'Require a repeated scoring role, current verified availability, a fresh saved quote, positive conservative expected return and approval of the exact probability model before recommending a bet. Rank qualifying bets by conservative expected return. College research requires substantial measured work, a price of +500 or shorter, and at least 35% probability when using an unvalidated estimate. Rank by current-versus-historical scoring-area evidence and verified matchup advantage; within equal support prefer the higher scoring chance unless the price improves estimated return by at least 0.10 net units per unit risked. At -200 or shorter require at least three percentage points of model edge. These are declared editorial preferences, not validated optimal thresholds. Unknown availability leaves research provisional. Keep the true most likely scorer separate; never add editorial bonuses to probability.',
+            'note':'Declared research challenger preferences, not main-card promotion rules, fitted probability adjustments or validated optimal betting thresholds.'} if college_game else None),
+        'policy':'Require a repeated scoring role, current verified availability, a fresh saved quote, positive conservative expected return and approval of the exact probability model before recommending a bet. Rank qualifying bets by conservative expected return. Without an approved bet, preserve the original eligible scorer forecast and show research challengers separately. A rejected price means no bet, not automatic player substitution. College research requires substantial measured work, a price of +500 or shorter, and at least 35% probability when using an unvalidated estimate. Rank by current-versus-historical scoring-area evidence and verified matchup advantage; within equal support prefer the higher scoring chance unless the price improves estimated return by at least 0.10 net units per unit risked. At -200 or shorter require at least three percentage points of model edge. These are declared editorial preferences, not validated optimal thresholds. Unknown availability leaves research provisional. Keep the true most likely scorer separate; never add editorial bonuses to probability.',
         'validation_note':'Scenario ranges are not confidence intervals. A qualifying estimate does not establish future profitability. Original pregame forecasts remain separate.'}
     from spe.models.player_td.customer_explanation import build
     if alternate:

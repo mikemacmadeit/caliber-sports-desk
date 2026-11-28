@@ -11,7 +11,7 @@ from test_publication_pipeline import NOW, seed
 
 
 @pytest.mark.parametrize('day_saved',[False,True])
-@pytest.mark.parametrize('policy',['scoring_case_v6','scoring_case_v7'])
+@pytest.mark.parametrize('policy',['scoring_case_v6','scoring_case_v7','scoring_case_v8'])
 def test_started_card_survives_missing_model_and_retrain_request(db, monkeypatch, day_saved, policy):
     game=seed(db)
     game.kickoff_utc=NOW-timedelta(hours=1)

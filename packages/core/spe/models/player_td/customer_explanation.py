@@ -72,7 +72,7 @@ def _build_versioned(row):
 
 
 def build(row):
-    if (row.get('decision') or {}).get('version') in {'scoring_case_v6', 'scoring_case_v7'}:
+    if (row.get('decision') or {}).get('version') in {'scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'}:
         return _build_versioned(row)
     analysis=row.get('desk_analysis') or {}
     f=analysis.get('features') or {}

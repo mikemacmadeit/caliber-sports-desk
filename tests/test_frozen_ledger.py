@@ -74,7 +74,7 @@ def test_archive_cannot_replace_pending_grade_original_price_or_add_a_pick(db, m
     assert year["win"] == 1 and year["units"] == pytest.approx(1.1)
 
 
-@pytest.mark.parametrize("policy", ["scoring_case_v6", "scoring_case_v7"])
+@pytest.mark.parametrize("policy", ["scoring_case_v6", "scoring_case_v7", "scoring_case_v8"])
 def test_research_only_scorer_cannot_become_a_bet_through_archive(db, monkeypatch, policy):
     from spe.db.models import BoardSnapshot
     from spe.models.player_td.desk_replay import day_card_key

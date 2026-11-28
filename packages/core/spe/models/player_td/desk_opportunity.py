@@ -19,6 +19,8 @@ from spe.db.base import as_utc
 
 VERSION = "desk_opportunity_v2"
 NFL_VERSION = "desk_opportunity_v3"
+MISSING_FEATURE_POLICY = "training_center_missing_rich_v1"
+LEGACY_MISSING_POLICY = "legacy_zero_v1"
 BUNDLED_MODEL_DIR = Path(__file__).resolve().parents[5] / "deploy/runtime-data/parquet/models"
 COLUMNS = ["game_id", "player_id", "team_id", "kickoff_utc", "home_team_id", "away_team_id",
            "position", "provider", "carries", "targets", "receptions", "rush_td", "rec_td",
@@ -176,11 +178,76 @@ def vector(features, names=None):
     return np.array([float(features.get(k) or 0) for k in (names or FEATURES)])
 
 
-def predict(model, features):
+def inference_features(model, features, *, missing_policy=None):
+    """Missing rich measurements must not become an extreme observed zero.
+
+    Existing artifacts fit these features with nearly complete coverage. Their
+    training centers give a neutral linear contribution, not an invented fact.
+    Keep the original policy available for reproducible historical comparisons;
+    the corrected inference policy is explicitly separate from artifact weights.
+    """
+    policy = missing_policy or model.get("missing_feature_policy") or MISSING_FEATURE_POLICY
+    if policy not in (MISSING_FEATURE_POLICY, LEGACY_MISSING_POLICY):
+        raise ValueError("Unsupported TD missing-feature inference policy")
+    from spe.models.player_td.desk_evidence import RICH_FEATURES
+    continuous = set(RICH_FEATURES) - {
+        "offense_evidence_known", "defense_evidence_known", "yardage_known", "player_pbp_known"}
+    filled = dict(features)
+    missing, replacements = [], {}
+    for name, center in zip(model.get("features") or FEATURES, model["center"]):
+        if name not in continuous:
+            continue
+        value = features.get(name)
+        if isinstance(value, (int, float, np.number)) and math.isfinite(float(value)):
+            continue
+        missing.append(name)
+        replacement = float(center) if policy == MISSING_FEATURE_POLICY else 0.
+        filled[name] = replacement
+        if policy == MISSING_FEATURE_POLICY:
+            replacements[name] = replacement
+    contract = {"version": policy, "artifact_policy": "legacy_zero_v1",
+                "imputation_source": "player_model_training_centers",
+                "missing_features": sorted(missing), "imputed_features": replacements,
+                "changed_inference": bool(replacements),
+                "validation_status": ("unvalidated_missing_feature_inference" if replacements
+                                      else "unchanged_observed_feature_inference")}
+    contract["policy_sha256"] = hashlib.sha256(json.dumps({
+        "version": policy, "eligible_features": sorted(continuous),
+        "centers": {name: float(center) for name, center in
+                    zip(model.get("features") or FEATURES, model["center"]) if name in continuous},
+    }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return filled, contract
+
+
+def predict(model, features, *, missing_policy=None):
+    features, _ = inference_features(model, features, missing_policy=missing_policy)
     x = (vector(features, model.get("features")) - np.array(model["center"])) / np.array(model["scale"])
     logit = float(model["intercept"]) + float(x @ np.array(model["coefficients"]))
     logit = model.get("calibration_intercept", 0) + model.get("calibration_slope", 1) * logit
     return 1.0 / (1.0 + math.exp(-max(-25.0, min(25.0, logit))))
+
+
+def inference_forecast_fields(diagnostic):
+    """Keep the serving policy identifiable separately from fitted weights."""
+    if not diagnostic:
+        return {}
+    fields = {"inference_policy_version": diagnostic["version"],
+              "inference_policy_sha256": diagnostic["policy_sha256"],
+              "probability_inference": diagnostic}
+    if diagnostic.get("changed_inference"):
+        fields.update(model_gate_passed=False, play_enabled=False,
+                      validated_play=False, research_only=True,
+                      uncertainty_status="unvalidated",
+                      probability_validation_status="unvalidated_missing_feature_inference")
+    return fields
+
+
+def inference_signature(model):
+    """The runtime interpretation belongs in cache keys, even with fixed weights."""
+    player = model.get("player_model") or model
+    _, diagnostic = inference_features(player, {}, missing_policy=model.get("missing_feature_policy"))
+    return {"inference_policy_version": diagnostic["version"],
+            "inference_policy_sha256": diagnostic["policy_sha256"]}
 
 
 def artifact_path(league):

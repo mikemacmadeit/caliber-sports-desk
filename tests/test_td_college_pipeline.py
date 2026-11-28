@@ -62,8 +62,9 @@ def test_live_college_generator_produces_research_and_freezes_measured_game_fact
     assert not board['unavailable_games']
     row = board['rows'][0]
     assert row['team_id'] == 'a'
-    assert row['decision']['version'] == 'scoring_case_v7'
-    assert row['decision']['selection_kind'] == 'research_candidate'
+    assert row['decision']['version'] == 'scoring_case_v8'
+    assert row['decision']['selection_kind'] == 'forecast_only'
+    assert row['decision']['research_candidate']['player_id'] == row['player_id']
     assert row['decision']['selected']['evidence_tier'] == 'recent_verified'
     assert row['decision']['recommended_bet'] is None
     assert any('latest two team games' in f['text'] for f in row['decision']['selected']['evidence']['facts'])
@@ -84,4 +85,4 @@ def test_live_college_generator_produces_research_and_freezes_measured_game_fact
     old.payload = {**old.payload, 'row':{**old.payload['row'], 'decision':{'version':'scoring_case_v6'}}}
     db.flush()
     updated = replay.replay_day(db, '2026-11-15', league='fbs', now=NOW+timedelta(minutes=1), checkpoint=True)
-    assert updated['rows'][0]['decision']['version'] == 'scoring_case_v7'
+    assert updated['rows'][0]['decision']['version'] == 'scoring_case_v8'

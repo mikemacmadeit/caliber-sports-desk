@@ -15,7 +15,7 @@ def build(row):
     def number(value):
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
-    versioned = decision.get('version') in {'scoring_case_v6', 'scoring_case_v7'}
+    versioned = decision.get('version') in {'scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'}
     selected_range = (all(number(selected.get(key)) and 0 <= selected[key] <= 1 for key in ('stress_low', 'stress_high'))
                       and selected['stress_low'] <= selected['stress_high'])
     detailed_path = all(number(path.get(key)) for key in ('rush_lambda', 'rec_lambda'))

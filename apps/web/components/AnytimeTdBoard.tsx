@@ -160,7 +160,7 @@ export function AnytimeTdBoard({
         <div className="border-b border-white/10 pb-2">
           <h2 className="font-display text-4xl uppercase leading-none tracking-wide">Anytime touchdown picks</h2>
           <p className="mt-2 max-w-xl text-sm text-mute">
-              The card weighs scoring role, matchup, and price. A recommendation can also be the most likely scorer. Research picks and games without a qualifying bet are marked explicitly.
+              The main card shows an approved recommendation when available, otherwise the original scorer forecast. Role, matchup, and price research appears separately.
           </p>
         </div>
         {error ? <p role="alert" className="text-heat">The replay could not refresh. Any cards shown are from the last successful load.</p> : null}
@@ -267,8 +267,10 @@ function DeskPickCard({ row }: { row: PropRow }) {
   const decision = row.decision;
   const currentPolicy = hasRecommendationLanes(decision);
   const selected = decision?.selected ?? decision?.most_likely;
+  const mainRecommendation = decision?.recommended_bet?.player_id === row.player_id;
+  const mainResearch = decision?.selection_kind !== "forecast_only" && decision?.research_candidate?.player_id === row.player_id;
   const label = currentPolicy
-    ? decision.recommended_bet ? "Recommended bet" : decision.research_candidate ? "Research pick" : "Scorer forecast"
+    ? mainRecommendation ? "Recommended bet" : mainResearch ? "Research pick" : "Scorer forecast"
     : report?.customer?.label || "Our touchdown pick";
   const risk = report?.customer?.main_risk || selected?.main_risk || report?.customer?.caution;
   const resultLabel = won ? (["final", "post"].includes(row.game_status || "") ? "Touchdown - win" : "Touchdown scored · awaiting final confirmation") : lost ? "No touchdown - loss" : row.result === "void" ? "Void — excluded from wins and losses" : row.result === "awaiting_box" ? "Game finished - waiting for the player result" : row.game_status === "in_progress" ? "In progress" : null;
@@ -290,8 +292,8 @@ function DeskPickCard({ row }: { row: PropRow }) {
     {row.retrospective !== false && !row.locked ? <p className="mt-1 text-xs text-mute">Past-game rerun · not an original pregame pick</p> : null}
     {row.locked ? <p className="mt-4 text-sm text-mute">Sign in with a subscription to see the pick and explanation.</p> : <>
       {row.selection_readiness?.status === "provisional" ? <p className="mt-3 text-xs text-amber-200">{row.retrospective === false ? "Check playing status and role before kickoff." : "Playing status or role was not fully confirmed when this pick was made."}</p> : null}
-      {currentPolicy && !decision.recommended_bet ? <p className="mt-3 text-sm text-amber-200">No qualifying bet. {decision.no_bet_reason || "The current evidence and price have not cleared every recommendation check."}</p> : null}
-      {currentPolicy && !decision.recommended_bet ? decision.research_candidate ? <ResearchStatus candidate={decision.research_candidate} /> : <p className="mt-2 text-xs text-mute">Most likely scorer forecast. No researched choice passed the available evidence and price checks.</p> : null}
+      {currentPolicy && !mainRecommendation ? <p className="mt-3 text-sm text-amber-200">No qualifying bet. {decision.no_bet_reason || "The current evidence and price have not cleared every recommendation check."}</p> : null}
+      {currentPolicy && !mainRecommendation ? mainResearch && decision.research_candidate ? <ResearchStatus candidate={decision.research_candidate} /> : <p className="mt-2 text-xs text-mute">{decision.research_candidate ? "The original scorer forecast is retained. Role-and-price research is still being evaluated before it can replace the main pick." : "Scorer forecast. No researched choice passed the available evidence and price checks."}</p> : null}
       {decision?.current_actionability?.status === "unavailable" ? <p role="status" className="mt-3 text-sm text-amber-200">Saved recommendation is not currently actionable. {decision.current_actionability.reasons.join(" ")}</p> : null}
       {decision?.current_actionability?.current_price != null && (decision.current_actionability.current_price !== row.book_price || decision.current_actionability.current_bookmaker !== row.bookmaker) ? <p className="mt-2 text-xs text-mute">Latest checked odds: {american(decision.current_actionability.current_price)} at {decision.current_actionability.current_bookmaker || "unknown sportsbook"}. The saved record keeps the original price.</p> : null}
       {report?.customer ? <PickHighlights copy={report.customer} /> : <p className="mt-3 text-sm text-paper/80">{deskPickReason(row)}</p>}

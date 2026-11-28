@@ -317,7 +317,7 @@ def _scorer_rows(payload):
     for row in payload.get("rows") or []:
         if row.get("retrospective") is not False:
             continue
-        if (row.get('decision') or {}).get('version') in {'scoring_case_v6', 'scoring_case_v7'}:
+        if (row.get('decision') or {}).get('version') in {'scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'}:
             rows.extend(_recommended_scorers(row))
             continue
         result = {"scored": "win", "blank": "loss", "win": "win", "loss": "loss", "void": "void"}.get(str(row.get("result") or ""), "pending")

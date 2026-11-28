@@ -26,13 +26,20 @@ Prepared November 28, 2026. These changes are local and have not been deployed.
   and regressions, and dump/restore with matched PostgreSQL clients. Browser failure
   traces are retained for seven days.
 - TD selection now separates a qualified recommendation, a research candidate,
-  and the true most likely scorer. Recorded scoring work, current availability,
+  and the true most likely scorer. V8 retains the original eligible forecast
+  unless an alternative passes the betting approval gates; unvalidated research
+  no longer replaces the headline. Recorded scoring work, current availability,
   provider-timestamped odds, conservative return, and model approval govern the
   recommendation. Explanations preserve evidence, the actual comparison and risk.
-- V6 decisions retain immutable pregame receipts. Only qualified recommendations
+- Decisions retain immutable pregame receipts. Only qualified recommendations
   contribute to their betting returns; the public record no longer merges bundled
   unverified archives. Details cannot reuse an older snapshot after a card refresh.
   See [TD selection and evaluation](TD_SELECTION.md) for the policy and audit.
+- Missing continuous matchup inputs no longer become extreme measured zeroes.
+  The inference policy has its own hash, cache identity and validation status.
+  Actual college drive and clock fields now reach the rich-feature pipeline;
+  observed zero trips and unknown trips remain distinct. Changed inference
+  cannot inherit a previous model or simulator's approval.
 
 ## Verification
 
@@ -46,11 +53,13 @@ npm.cmd run test:browser:build
 npm.cmd run test:browser
 ```
 
-The latest local backend run passed **850 tests**, with **17 skipped** for absent
-integration environments or optional resources. Frontend contracts passed **18
-tests**. Both normal and isolated production builds passed. The desktop/mobile
-browser suite passed **10 tests**. PostgreSQL execution must pass hosted CI
-before release; the local PostgreSQL service was unavailable during this work.
+The latest complete local backend run passed **1,065 tests**, with **17 skipped**
+for absent integration environments or optional resources. Frontend contracts
+passed **19 tests**, TypeScript passed, and the normal production build passed.
+The updated TD desktop/mobile browser tests passed **four tests**; the preceding
+release revision passed all 12 browser tests in hosted CI. The final revision
+must pass the complete hosted checks, including PostgreSQL and browsers, before
+release. Local browser tests do not replace that final revision's CI result.
 
 Browser builds use `apps/web/.next-test`; the development server uses `.next-dev`,
 and production uses `.next`. This prevents a running development server from
@@ -131,11 +140,10 @@ A real hosting rollback was not performed during this local work.
 
 ## Evidence still required for launch
 
-The November 28 v7 college integration passed 954 backend tests (17 environment-
-dependent skips), 19 web contract tests, TypeScript, an optimized browser build,
-and 12 desktop/mobile browser tests in the working checkout. This includes the
-actual generator-to-receipt-to-public-card path and response-only injury checks.
-See [TD_SELECTION.md](TD_SELECTION.md) for the college rules and limitations.
+The implementation checks cover the actual generator-to-receipt-to-public-card
+path, response-only injury checks, source provenance and changed inference.
+See [TD_SELECTION.md](TD_SELECTION.md) and
+[TD_PROBABILITY_QUALITY.md](TD_PROBABILITY_QUALITY.md) for the contracts.
 
 The frozen November 28 research replay covered 49 of 53 exported games: 35
 research selections, 14 forecast fallbacks, and 27 changed names among the 45
@@ -146,6 +154,18 @@ the snapshot baseline. This does not demonstrate improvement; inputs and
 original picks remained unchanged, and the rerun issued no approved bets.
 Legacy snapshots carried an envelope model hash but lacked candidate-level hash
 verification, so this replay is not prospective validation evidence.
+
+A separate frozen model trained on older data found **28 scorers in 52 later
+games**, versus **32 for the original**, despite improved probability scores
+across all 1,199 candidates. Four empty universes and one snapshot written again
+after kickoff were excluded using the original eligibility rules. The candidate
+remains unpromoted. Only nine games had the
+original fresh prices and verified participation needed for paired hypothetical
+returns; both alternatives lost units on that subset. The earlier failed
+14-game model comparison also remains in the record. See
+[the full study](TD_MODEL_EVALUATION_20261128.md). None of these comparisons
+establish better headline picks or profitability, and none tests future outcomes
+from the repaired source pipeline.
 
 - Passing hosted CI, including the actual PostgreSQL recovery drill.
 - Actual staging email delivery, provider checkout, webhook replay, cancellation,

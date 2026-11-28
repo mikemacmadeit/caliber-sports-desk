@@ -32,6 +32,17 @@ def weighted(rows, key):
     return sum(w*v for w, v in pairs)/sum(w for w, _ in pairs) if pairs else None
 
 
+def team_source_provenance(row):
+    source = {key: row.get(key) for key in (
+        "game_id", "kickoff_utc", "observed_at", "field_coverage", "drive_coverage", "clock_coverage")}
+    supplement = row.get("sportsdataverse_team_measurements")
+    if isinstance(supplement, dict):
+        source["sportsdataverse_team_measurements"] = {key: supplement.get(key) for key in (
+            "source", "version", "source_fields", "observed_at", "applied_metrics",
+            "field_coverage", "drive_coverage", "clock_coverage", "pace_intervals")}
+    return source
+
+
 class EvidenceHistory:
     def __init__(self, payload=None, *, replay=False):
         self.replay = replay
@@ -62,11 +73,19 @@ class EvidenceHistory:
 
     def features(self, team, opponent, cutoff, player=None, appearances=None):
         result = {k: None for k in RICH_FEATURES + FREE_FEATURES}
+        result["matchup_evidence_coverage"] = {}
         from spe.models.player_td.situational import features
         result.update(features(self.recent(self.situations[team], cutoff), self.recent(self.opponent_situations[opponent], cutoff)))
         for side, rows in (("offense", self.teams[team]), ("defense", self.defenses[opponent])):
             recent = self.recent(rows, cutoff)
             known = len(recent) >= 2 and cutoff-as_utc(recent[-1]["kickoff_utc"]) <= timedelta(days=21)
+            # Add provenance without rewriting legacy measured zeroes. Newly
+            # exported rows distinguish absent drive/clock inputs explicitly.
+            result["matchup_evidence_coverage"][side] = {
+                "games": len(recent),
+                "measured_games": {key: sum(r.get(key) is not None for r in recent) for key in METRICS},
+                "source_games": [team_source_provenance(r) for r in recent],
+            }
             result[side+"_evidence_known"] = float(known)
             if known:
                 result.update({side+"_"+key: weighted(recent, key.replace("schedule_residual", "allowed_residual")

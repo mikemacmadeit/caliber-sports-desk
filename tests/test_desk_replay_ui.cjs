@@ -151,6 +151,25 @@ assert.ok(collegeHtml.includes('Favorite Back has the higher chance, but his sav
 assert.ok(collegeHtml.includes('No qualifying bet') && collegeHtml.includes('point-estimate price comparison is unvalidated'));
 assert.ok(collegeHtml.includes('Playing status or current role still needs confirmation'));
 assert.ok(!collegeHtml.includes('Recommended bet') && !collegeHtml.includes('Target odds:') && !collegeHtml.includes('No goal-line or red-zone role'));
+const v8={...v7,player_id:'favorite',player_name:'Favorite Back',position:'RB',forecast:{p_estimate:.72},book_price:-250,
+  desk_analysis:{scouting_report:{customer:{...readable,label:'Scorer forecast',main_risk:'The forecast still needs probability validation.'}}},
+  decision:{...v7.decision,version:'scoring_case_v8',selection_kind:'forecast_only',
+    selected:{...favorite,research_basis:'point_estimate',stress_low:null,minimum_american:null},
+    most_likely_comparison:null,value_candidate:{...collegeResearch,customer:{...readable,label:'Research alternative',
+      comparison:{heading:'Why Favorite Back remains the main choice',text:'The alternative has not demonstrated an improvement on untouched games.'}}}}};
+const retainedHtml=renderToStaticMarkup(React.createElement(context.exports.TestCard,{row:v8}));
+const retainedMain=retainedHtml.split('<section aria-label="Scorer and price decision"')[0];
+assert.ok(retainedMain.includes('Scorer forecast') && retainedMain.includes('Favorite Back') && retainedMain.includes('72%'));
+assert.ok(retainedMain.includes('original scorer forecast is retained') && retainedMain.includes('No qualifying bet'));
+assert.ok(!retainedMain.includes('Research pick') && !retainedMain.includes('Recommended bet'));
+assert.ok(!retainedMain.includes('Football and price research using the saved point estimate'));
+assert.ok(!retainedMain.includes('Playing status or current role still needs confirmation'));
+assert.ok(retainedHtml.includes('Research alternative') && retainedHtml.includes('Value Receiver') && retainedHtml.includes('46%'));
+assert.ok(retainedHtml.includes('Football and price research using the saved point estimate'));
+assert.ok(retainedHtml.includes('Playing status or current role still needs confirmation'));
+const unpromotedSamePlayer=renderToStaticMarkup(React.createElement(context.exports.TestCard,{row:{...v8,
+  decision:{...v8.decision,research_candidate:{...collegeResearch,player_id:'favorite'},value_candidate:null}}}));
+assert.ok(unpromotedSamePlayer.includes('Scorer forecast') && !unpromotedSamePlayer.includes('Research pick'));
 const collegeDetails=renderToStaticMarkup(React.createElement(context.exports.TestCustomerDetails,{name:'Value Receiver',copy:{...readable,
   main_risk:'Two recent games do not verify repeated goal-line work.',structured_evidence:{facts:[
     {kind:'scoring_area',text:'Measured 2.0 red-zone targets per game.',source:'Saved college play-by-play',window:'Four prior appearances'}]}}}));

@@ -1,0 +1,421 @@
+{
+  "plan": {
+    "version": "frozen_td_quality_unopened_holdout_v1",
+    "variants": [
+      "saved_v3",
+      "frozen_trained_challenger"
+    ],
+    "model_sha256": "e13156ad72263ff5214e4dbe4bb9c6f85c174b7a781c78c1be2961596696ff4d",
+    "model": "One histogram gradient booster selected at weight0.5 using Jan1-Oct14,2025 only; calibrated Oct15-31,2025.",
+    "baseline_inference": "Exact original legacy_zero_v1 raw player/allocation blend, identical to training. No center correction substituted.",
+    "holdout_local_dates": [
+      "2026-11-21",
+      "2026-11-28"
+    ],
+    "timezone": "America/Chicago",
+    "excluded": "All first26 examined games by explicit game_id; all Nov28 and later games; nonpregame or unreproducible snapshots.",
+    "candidate_universe": "Every candidate in each original eligible saved snapshot; never remove losers or players absent from the result box.",
+    "selection": "Highest probability per original game universe; select before outcomes, prices, participation or any result filter.",
+    "metrics": [
+      "all-candidate Brier/log loss",
+      "one-per-game scorer count/rate",
+      "selected-player Brier",
+      "predicted versus observed rates",
+      "fixed decile calibration",
+      "original published selection counts",
+      "paired hypothetical flat-one-unit returns on original fresh quotes with verified activity"
+    ],
+    "uncertainty": "Paired game bootstrap:5000 for scorer differences,2000 for Brier,5000 for units. Fixed seeds. Units interval only for>=20 games.",
+    "price_and_participation": "Reuse frozen_quote max_age_hours=2 from original saved candidate; common games require both selected quotes valid and both selected players with recorded activity. No inferred prices or absence-as-loss.",
+    "promotion": "No automatic publication; no parameter or threshold changes after outcomes are read.",
+    "limitations": [
+      "Counterfactual predictions on authentic saved pregame inputs, not originally issued predictions.",
+      "Remaining57 games are a new chronological follow-up after the first26 were examined; not a claim of complete all-season validation.",
+      "Earlier fixedv8 failed the first14 heldout games, with7 scorers versus9 original; that result is retained in the separate previous study.",
+      "Hypothetical units do not establish executable profit; no fees, limits, slippage or compounding.",
+      "Scorer occurrence treats complete non-scorers as0 for probability scoring. Unverified activity is excluded from unit settlement."
+    ]
+  },
+  "model_sha256": "e13156ad72263ff5214e4dbe4bb9c6f85c174b7a781c78c1be2961596696ff4d",
+  "predictions_sha256": "23cd814fa482fed5889914cbe3a655800521b4ec6eb294a506cbc69987e16bd8",
+  "source_sha256": "8683634f2576e91a49fb3f599da07e3eff3d4c89d4b471e8d50e8f7ed94a595e",
+  "outcomes_sha256": "3d4a8efbb4d009c91603836db99e0af6812d8280572cba662f0a088f15d2c3c8",
+  "coverage": {
+    "received_snapshots": 57,
+    "previously_examined_excluded": 0,
+    "frozen_games": 53,
+    "evaluated_games": 52,
+    "candidate_rows": 1199,
+    "actual_local_dates": [
+      "2026-11-21",
+      "2026-11-24",
+      "2026-11-26",
+      "2026-11-27"
+    ],
+    "excluded": {
+      "empty_saved_universe": 4,
+      "snapshot_last_saved_after_kickoff": 1
+    },
+    "unresolved_result_games": []
+  },
+  "promoted": false,
+  "variant_results": {
+    "saved_v3": {
+      "all_candidates": {
+        "player_games": 1199,
+        "brier": 0.152321422902638,
+        "log_loss": 0.4772673341923448,
+        "predicted_rate": 0.26834205452130283,
+        "actual_rate": 0.1993327773144287,
+        "picks": 52,
+        "hits": 32,
+        "hit_rate": 0.6153846153846154,
+        "one_per_game": {
+          "games": 52,
+          "hits": 32,
+          "hit_rate": 0.6153846153846154
+        }
+      },
+      "selected_candidates": {
+        "games": 52,
+        "wins": 32,
+        "hit_rate": 0.6153846153846154,
+        "mean_probability": 0.5743765553154419,
+        "brier": 0.22935383837654214,
+        "calibration_buckets": [
+          {
+            "low": 0.3,
+            "high": 0.4,
+            "count": 3,
+            "predicted": 0.35285323767266613,
+            "actual": 0.3333333333333333
+          },
+          {
+            "low": 0.4,
+            "high": 0.5,
+            "count": 8,
+            "predicted": 0.4543483573475994,
+            "actual": 0.625
+          },
+          {
+            "low": 0.5,
+            "high": 0.6,
+            "count": 23,
+            "predicted": 0.54303647111685,
+            "actual": 0.5652173913043478
+          },
+          {
+            "low": 0.6,
+            "high": 0.7,
+            "count": 9,
+            "predicted": 0.6387653920286254,
+            "actual": 0.5555555555555556
+          },
+          {
+            "low": 0.7,
+            "high": 0.8,
+            "count": 5,
+            "predicted": 0.7178493102765016,
+            "actual": 1.0
+          },
+          {
+            "low": 0.8,
+            "high": 0.9,
+            "count": 4,
+            "predicted": 0.8365650973191234,
+            "actual": 0.75
+          }
+        ]
+      },
+      "calibration_buckets": [
+        {
+          "low": 0.0,
+          "high": 0.1,
+          "count": 30,
+          "predicted": 0.08352283548763115,
+          "actual": 0.1
+        },
+        {
+          "low": 0.1,
+          "high": 0.2,
+          "count": 384,
+          "predicted": 0.15463520409745068,
+          "actual": 0.10416666666666667
+        },
+        {
+          "low": 0.2,
+          "high": 0.3,
+          "count": 393,
+          "predicted": 0.2466375151161964,
+          "actual": 0.16793893129770993
+        },
+        {
+          "low": 0.3,
+          "high": 0.4,
+          "count": 223,
+          "predicted": 0.343673145996184,
+          "actual": 0.26905829596412556
+        },
+        {
+          "low": 0.4,
+          "high": 0.5,
+          "count": 94,
+          "predicted": 0.446020691409788,
+          "actual": 0.3617021276595745
+        },
+        {
+          "low": 0.5,
+          "high": 0.6,
+          "count": 50,
+          "predicted": 0.5378751642486154,
+          "actual": 0.46
+        },
+        {
+          "low": 0.6,
+          "high": 0.7,
+          "count": 14,
+          "predicted": 0.6499753344103271,
+          "actual": 0.35714285714285715
+        },
+        {
+          "low": 0.7,
+          "high": 0.8,
+          "count": 7,
+          "predicted": 0.7176066656008503,
+          "actual": 0.7142857142857143
+        },
+        {
+          "low": 0.8,
+          "high": 0.9,
+          "count": 4,
+          "predicted": 0.8365650973191234,
+          "actual": 0.75
+        }
+      ],
+      "paired_hits_vs_original": {
+        "additional_winners": 0,
+        "changed_to_winner": 0,
+        "changed_to_loser": 0,
+        "hit_rate_difference": 0.0,
+        "game_bootstrap_95_percent": [
+          0.0,
+          0.0
+        ]
+      },
+      "paired_brier_vs_original": {
+        "difference": 0.0,
+        "game_bootstrap_95_percent": [
+          0.0,
+          0.0
+        ],
+        "games": 52
+      },
+      "selected_without_recorded_activity": 2
+    },
+    "frozen_trained_challenger": {
+      "all_candidates": {
+        "player_games": 1199,
+        "brier": 0.1426915921470885,
+        "log_loss": 0.44871448754326904,
+        "predicted_rate": 0.20940879624333905,
+        "actual_rate": 0.1993327773144287,
+        "picks": 52,
+        "hits": 28,
+        "hit_rate": 0.5384615384615384,
+        "one_per_game": {
+          "games": 52,
+          "hits": 28,
+          "hit_rate": 0.5384615384615384
+        }
+      },
+      "selected_candidates": {
+        "games": 52,
+        "wins": 28,
+        "hit_rate": 0.5384615384615384,
+        "mean_probability": 0.582127234243409,
+        "brier": 0.2298281602623959,
+        "calibration_buckets": [
+          {
+            "low": 0.2,
+            "high": 0.3,
+            "count": 1,
+            "predicted": 0.2996556411921356,
+            "actual": 0.0
+          },
+          {
+            "low": 0.3,
+            "high": 0.4,
+            "count": 2,
+            "predicted": 0.3347449526800055,
+            "actual": 0.5
+          },
+          {
+            "low": 0.4,
+            "high": 0.5,
+            "count": 6,
+            "predicted": 0.44262215697203033,
+            "actual": 0.3333333333333333
+          },
+          {
+            "low": 0.5,
+            "high": 0.6,
+            "count": 26,
+            "predicted": 0.5522727044059889,
+            "actual": 0.46153846153846156
+          },
+          {
+            "low": 0.6,
+            "high": 0.7,
+            "count": 7,
+            "predicted": 0.6534628854295202,
+            "actual": 0.7142857142857143
+          },
+          {
+            "low": 0.7,
+            "high": 0.8,
+            "count": 6,
+            "predicted": 0.7343968158488594,
+            "actual": 0.8333333333333334
+          },
+          {
+            "low": 0.8,
+            "high": 0.9,
+            "count": 4,
+            "predicted": 0.8265065711543571,
+            "actual": 0.75
+          }
+        ]
+      },
+      "calibration_buckets": [
+        {
+          "low": 0.0,
+          "high": 0.1,
+          "count": 258,
+          "predicted": 0.07614711077032979,
+          "actual": 0.06589147286821706
+        },
+        {
+          "low": 0.1,
+          "high": 0.2,
+          "count": 481,
+          "predicted": 0.1435716869684643,
+          "actual": 0.14137214137214138
+        },
+        {
+          "low": 0.2,
+          "high": 0.3,
+          "count": 204,
+          "predicted": 0.24830392943943652,
+          "actual": 0.23039215686274508
+        },
+        {
+          "low": 0.3,
+          "high": 0.4,
+          "count": 124,
+          "predicted": 0.34315845267976786,
+          "actual": 0.3870967741935484
+        },
+        {
+          "low": 0.4,
+          "high": 0.5,
+          "count": 64,
+          "predicted": 0.44032420446588094,
+          "actual": 0.390625
+        },
+        {
+          "low": 0.5,
+          "high": 0.6,
+          "count": 43,
+          "predicted": 0.5457317143161179,
+          "actual": 0.4418604651162791
+        },
+        {
+          "low": 0.6,
+          "high": 0.7,
+          "count": 13,
+          "predicted": 0.6447237561026508,
+          "actual": 0.46153846153846156
+        },
+        {
+          "low": 0.7,
+          "high": 0.8,
+          "count": 8,
+          "predicted": 0.7296141289861867,
+          "actual": 0.75
+        },
+        {
+          "low": 0.8,
+          "high": 0.9,
+          "count": 4,
+          "predicted": 0.8265065711543571,
+          "actual": 0.75
+        }
+      ],
+      "paired_hits_vs_original": {
+        "additional_winners": -4,
+        "changed_to_winner": 1,
+        "changed_to_loser": 5,
+        "hit_rate_difference": -0.07692307692307693,
+        "game_bootstrap_95_percent": [
+          -0.17307692307692307,
+          0.0
+        ]
+      },
+      "paired_brier_vs_original": {
+        "difference": -0.009629830755549537,
+        "game_bootstrap_95_percent": [
+          -0.012718116341184953,
+          -0.00654981432884266
+        ],
+        "games": 52
+      },
+      "selected_without_recorded_activity": 2
+    }
+  },
+  "saved_write_provenance": {
+    "metadata_sha256": "d6e4bfe0b6dcf91d790c02beb33158e5b7a6a35e45003a29155e03fe896e01d5",
+    "rule": "Existing pregame rule: saved-write timestamp must precede observed actual kickoff (saved kickoff fallback). Applied before reading outcomes.",
+    "checked_frozen_games": 53,
+    "eligible_games": 52,
+    "excluded_games": {
+      "espn:fbs:401858528": "snapshot_last_saved_after_kickoff"
+    }
+  },
+  "original_published_selection": {
+    "games": 52,
+    "scorers": 32,
+    "without_recorded_activity": 2
+  },
+  "hypothetical_units": {
+    "common_games": 9,
+    "excluded_games": 43,
+    "quote_exclusions": {
+      "saved_v3:stale_price": 28,
+      "frozen_trained_challenger:stale_price": 28,
+      "saved_v3:missing_or_invalid_price": 15,
+      "frozen_trained_challenger:missing_or_invalid_price": 15
+    },
+    "participation_exclusions": {
+      "saved_v3": 2,
+      "frozen_trained_challenger": 2
+    },
+    "variants": {
+      "saved_v3": {
+        "risked_units": 9,
+        "net_units": -2.603958638441397,
+        "scorers": 4,
+        "net_units_difference_vs_original": 0.0,
+        "mean_units_difference_95_game_bootstrap_interval": null,
+        "interval_status": "fewer_than_20_common_games"
+      },
+      "frozen_trained_challenger": {
+        "risked_units": 9,
+        "net_units": -1.4706253051080636,
+        "scorers": 5,
+        "net_units_difference_vs_original": 1.1333333333333333,
+        "mean_units_difference_95_game_bootstrap_interval": null,
+        "interval_status": "fewer_than_20_common_games"
+      }
+    }
+  }
+}

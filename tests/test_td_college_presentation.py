@@ -59,7 +59,7 @@ def test_college_facts_and_unknown_range_survive_customer_card_and_detail():
     assert row == before
 
 
-@pytest.mark.parametrize('version', ['scoring_case_v6', 'scoring_case_v7'])
+@pytest.mark.parametrize('version', ['scoring_case_v6', 'scoring_case_v7', 'scoring_case_v8'])
 def test_rejected_range_is_not_resurrected_from_an_active_raw_path(version):
     row = research_row()
     row['decision']['version'] = version

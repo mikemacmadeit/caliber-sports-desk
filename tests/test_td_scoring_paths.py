@@ -131,10 +131,12 @@ def test_true_most_likely_forecast_is_separate_from_old_role_filtered_baseline()
     volume['desk_analysis']['combination']['scoring_paths']['paths']=[]
     role=priced('goal',.27,-130)
     pick=choose([volume, role])
-    assert pick['player_id']=='volume'
+    assert pick['player_id']=='goal'
     assert pick['decision']['most_likely']['name']=='volume'
     assert pick['decision']['baseline_selected']['name']=='goal'
     assert pick['decision']['recommended_bet'] is None
+    assert 'original eligible scorer forecast' in pick['decision']['comparison']['text']
+    assert 'higher scoring estimate' not in pick['decision']['comparison']['text']
 
 
 def test_one_recent_game_does_not_create_a_scoring_role():
@@ -364,13 +366,15 @@ def test_saved_strategy_lanes_grade_separately_without_reselecting_final(db, mon
 
 def test_new_inactive_report_withholds_alternative_without_removing_main_pick(db, monkeypatch):
     from spe.db.models import BoardSnapshot
+    from spe.models.player_td.desk_opportunity import inference_signature
     import spe.models.player_td.desk_replay as replay
     from test_publication_pipeline import NOW, seed
     game=seed(db)
     pick=choose([priced('leader',.7,120,.65),priced('value',.5,160,.45)])
     pick.update(game_id='g',kickoff_utc=game.kickoff_utc.isoformat(),retrospective=False)
     original=deepcopy(pick)
-    db.add(BoardSnapshot(key='scorer-desk-v1:g',updated_at=NOW,payload={'row':pick,'evaluated':True}))
+    db.add(BoardSnapshot(key='scorer-desk-v1:g',updated_at=NOW,payload={
+        'row':pick,'evaluated':True, **inference_signature(combined_model())}))
     db.flush()
     monkeypatch.setattr(replay,'load_combined_model',lambda *a,**kw:combined_model())
     monkeypatch.setattr('spe.models.player_td.desk_evidence.current_context',

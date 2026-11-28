@@ -16,7 +16,7 @@ def failed(body):
 
 
 def refresh_free_desk_inputs(db, now=None):
-    from spe.ingest.free_college import refresh_free_college
+    from spe.ingest.free_college import refresh_free_college, has_current_team_measurements
     from spe.ingest.public_availability import refresh_public_availability
     from spe.ingest.desk_evidence import refresh_local_evidence
     from spe.ingest.college_situations import refresh_college_situations
@@ -50,7 +50,8 @@ def refresh_free_desk_inputs(db, now=None):
             release_processing_memory()
 
     path = settings.parquet_dir / "desk_evidence" / "fbs.json"
-    if path.name in versions and path.exists() and now.timestamp() - path.stat().st_mtime < 21600:
+    if (path.name in versions and path.exists() and now.timestamp() - path.stat().st_mtime < 21600
+            and has_current_team_measurements(path)):
         result["college"] = {"status": "fresh"}
     else:
         year = now.year - int(now.month < 7)
