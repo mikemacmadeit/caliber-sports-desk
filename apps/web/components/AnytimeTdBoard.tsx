@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LockedCall } from "@/components/LockedCall";
-import type { PropRow, TdCustomerExplanation, TdDecisionCandidate } from "@/lib/api";
+import type { PropRow, TdCustomerExplanation, TdDecisionCandidate, TdDecisionRecord, TdDecisionLane } from "@/lib/api";
 import { PropExplorer } from "@/components/PropExplorer";
 import { TeamMark } from "@/components/TeamMark";
 import { dayParts } from "@/lib/days";
@@ -12,10 +12,11 @@ import { deskPickReason } from "@/lib/atdDeskTakes";
 import { american, kickoffDate, kickoffParts, pct } from "@/lib/format";
 import { presentTeam } from "@/lib/teams";
 
-export type BoardPayload = { rows: PropRow[]; locked?: boolean; disclaimer?: string; refresh_status?: string; unavailable_games?: { game_id: string; reason: string }[] };
+export type BoardPayload = { rows: PropRow[]; locked?: boolean; disclaimer?: string; refresh_status?: string; unavailable_games?: { game_id: string; reason: string }[];
+  decision_record?: Partial<Record<TdDecisionLane, TdDecisionRecord>> };
 
 function calledPath(league: string, date: string): string {
-  const params = new URLSearchParams({ league, date });
+  const params = new URLSearchParams({ league, date, detail: "full" });
   return `/v1/anytime-td/replay?${params}`;
 }
 
@@ -33,6 +34,7 @@ export function AnytimeTdBoard({
   initialCalled,
   initialUnavailable,
   initialRefresh,
+  initialDecisionRecord,
 }: {
   league: string;
   date: string;
@@ -42,6 +44,7 @@ export function AnytimeTdBoard({
   initialCalled?: PropRow[];
   initialUnavailable?: { game_id: string; reason: string }[];
   initialRefresh?: string;
+  initialDecisionRecord?: BoardPayload["decision_record"];
 }) {
   const path = boardPath(league, date);
   const cached = peekBrowserCache<BoardPayload>(path);
@@ -60,6 +63,8 @@ export function AnytimeTdBoard({
   const [scorerStatus, setScorerStatus] = useState<string | undefined>(initialRefresh);
   const seeded = useRef(initialCalled !== undefined);
   const [pricesOpen, setPricesOpen] = useState(false);
+  const recordKey = `${league}:${date}`;
+  const [decisionRecord, setDecisionRecord] = useState({ key: recordKey, value: initialDecisionRecord ?? cachedPicks?.decision_record });
   useEffect(() => {
     if (loading && !called.length) return;
     const refreshVisible = () => { if (document.visibilityState === "visible") setRefresh(n => n + 1); };
@@ -76,6 +81,7 @@ export function AnytimeTdBoard({
     if (warmPicks?.rows?.length) {
       setCalled(warmPicks.rows);
       setUnavailable(warmPicks.unavailable_games || []);
+      setDecisionRecord({ key: recordKey, value: warmPicks.decision_record });
       setLoading(false);
       setError(null);
     } else if (!called.length && !(initialCalled?.length)) {
@@ -91,6 +97,7 @@ export function AnytimeTdBoard({
       setCalled(locked.rows || []);
       setUnavailable(locked.unavailable_games || []);
       setScorerStatus(locked.refresh_status);
+      setDecisionRecord({ key: recordKey, value: locked.decision_record });
       setError(null);
     }).catch((err: unknown) => {
       if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : "Picks unavailable");
@@ -153,20 +160,29 @@ export function AnytimeTdBoard({
         <div className="border-b border-white/10 pb-2">
           <h2 className="font-display text-4xl uppercase leading-none tracking-wide">Anytime touchdown picks</h2>
           <p className="mt-2 max-w-xl text-sm text-mute">
-              A main pick and an alternate for each game. Both use our football analysis; the odds are checked separately. Green means a touchdown; red means no touchdown.
+              The card weighs scoring role, matchup, and price. A recommendation can also be the most likely scorer. Research picks and games without a qualifying bet are marked explicitly.
           </p>
         </div>
         {error ? <p role="alert" className="text-heat">The replay could not refresh. Any cards shown are from the last successful load.</p> : null}
         <p className="text-xs text-mute">Experimental forecasts. Percentages are estimates; the current selection and simulation system is still being evaluated on picks saved before kickoff.</p>
         {["stale", "stalled", "not_started"].includes(scorerStatus || "") ? <p role="status" className="text-sm text-amber-200">The scheduled update is overdue or has not completed. Check current playing status and odds.</p> : null}
         {scorerStatus === "running" ? <p role="status" className="text-sm text-mute">Saved picks are shown while the latest pregame checks update.</p> : scorerStatus === "failed" ? <p role="status" className="text-sm text-mute">The update failed. Showing the last saved picks with current availability checks.</p> : null}
+        <RecommendationResults record={decisionRecord.key === recordKey ? decisionRecord.value?.recommended_bet : undefined} />
         {deskPicks.length > 0 && deskPicks.every((row) => row.locked) ? (
           <LockedCall
             title="Touchdown picks are locked"
-            detail="The name and the price open at kickoff. Subscribers see them now — $19.99 a month."
+            detail="The name and the price open at kickoff. Finished results stay on the season record. Subscribers see the picks now — $19.99 a month."
           />
         ) : (
-          <DailyTdResults rows={deskPicks.filter((row) => !row.locked)} date={date} filter={resultFilter} onFilter={setResultFilter} />
+          <>
+            {deskPicks.some((row) => row.locked) ? (
+              <LockedCall
+                title="The rest of the touchdown card is locked"
+                detail="Finished games stay on the page. Subscribers see the names that have not kicked off — $19.99 a month."
+              />
+            ) : null}
+            <DailyTdResults rows={deskPicks.filter((row) => !row.locked)} date={date} filter={resultFilter} onFilter={setResultFilter} />
+          </>
         )}
         <DailyDecisionResults rows={deskPicks} />
         {deskPicks.length > 0 && deskPicks.every((row) => row.locked) ? null : deskPicks.length === 0 ? (
@@ -223,7 +239,7 @@ function DailyTdResults({ rows, date, filter, onFilter }: { rows: PropRow[]; dat
   const awaiting = rows.filter(r => r.result === "awaiting_box").length;
   return <div className="plate space-y-3 p-4" aria-label="Daily touchdown results">
     <p className="font-display text-2xl uppercase">{date} · Displayed selections</p>
-    <p className="text-sm text-mute">{wins + losses ? `${Math.round(100 * wins / (wins + losses))}% hit rate across ${wins + losses} graded selections.` : "No games graded yet."} {awaiting ? `${awaiting} final games await participation or box-score confirmation; excluded from wins and losses.` : ""} Includes any labelled past-game reruns. Original pregame records are shown separately below.</p>
+    <p className="text-sm text-mute">{wins + losses ? `${wins + losses} graded scorer selections. These outcomes are not a betting return.` : "No games graded yet."} {awaiting ? `${awaiting} final games await participation or box-score confirmation; excluded from wins and losses.` : ""} Includes any labelled past-game reruns. Original pregame records are shown separately below.</p>
     <div className="flex flex-wrap gap-3">
       {[["all", `All ${rows.length}`], ["scored", `${wins} winners`], ["blank", `${losses} losers`], ["pending", `${pending} pending / ungraded`]].map(([value, label]) =>
         <button key={value} type="button" aria-pressed={filter === value} onClick={() => onFilter(value)} className={`rounded border px-3 py-2 ${value === "scored" ? "border-green-500 text-green-300" : value === "blank" ? "border-red-500 text-red-300" : "border-white/20"} ${filter === value ? "bg-white/10" : ""}`}>{label}</button>)}
@@ -248,13 +264,20 @@ function DeskPickCard({ row }: { row: PropRow }) {
   const chance = row.forecast.p_estimate;
   const won = row.result === "scored", lost = row.result === "blank";
   const report = row.desk_analysis?.scouting_report;
+  const decision = row.decision;
+  const currentPolicy = hasRecommendationLanes(decision);
+  const selected = decision?.selected ?? decision?.most_likely;
+  const label = currentPolicy
+    ? decision.recommended_bet ? "Recommended bet" : decision.research_candidate ? "Research pick" : "Scorer forecast"
+    : report?.customer?.label || "Our touchdown pick";
+  const risk = report?.customer?.main_risk || selected?.main_risk || report?.customer?.caution;
   const resultLabel = won ? (["final", "post"].includes(row.game_status || "") ? "Touchdown - win" : "Touchdown scored · awaiting final confirmation") : lost ? "No touchdown - loss" : row.result === "void" ? "Void — excluded from wins and losses" : row.result === "awaiting_box" ? "Game finished - waiting for the player result" : row.game_status === "in_progress" ? "In progress" : null;
   return <article className={`relative rounded-xl border p-5 ${won ? "border-green-500 bg-green-950/50" : lost ? "border-red-500 bg-red-950/50" : "plate"}`}>
     {won || lost ? <span aria-label={won ? "Win" : "Loss"} className={`absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-xl font-bold ${won ? "bg-green-500 text-black" : "bg-red-500 text-white"}`}>{won ? "\u2713" : "\u2715"}</span> : null}
     <p className="pr-8 text-xs text-mute">{row.league_id === "fbs" ? "College football" : "NFL"} · {row.away_abbr} at {row.home_abbr} · {when.day}, {when.time}</p>
     <div className="mt-4 flex items-center gap-3">
       <TeamMark team={club} size="sm" />
-      <div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-wide text-gold">{row.locked ? "Subscriber pick" : report?.customer?.label || "Our touchdown pick"}</p>
+      <div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-wide text-gold">{label}</p>
         <Link href={`/games/${row.game_id}`} className="font-display text-3xl leading-tight hover:text-gold">{row.locked ? "Pregame pick locked" : row.player_name}</Link>
         {!row.locked ? <p className="mt-1 text-xs text-mute">{({QB:"Quarterback",RB:"Running back",FB:"Fullback",WR:"Wide receiver",TE:"Tight end"} as Record<string,string>)[row.position || ""] || row.position} · {row.team}</p> : null}
       </div>
@@ -267,10 +290,19 @@ function DeskPickCard({ row }: { row: PropRow }) {
     {row.retrospective !== false && !row.locked ? <p className="mt-1 text-xs text-mute">Past-game rerun · not an original pregame pick</p> : null}
     {row.locked ? <p className="mt-4 text-sm text-mute">Sign in with a subscription to see the pick and explanation.</p> : <>
       {row.selection_readiness?.status === "provisional" ? <p className="mt-3 text-xs text-amber-200">{row.retrospective === false ? "Check playing status and role before kickoff." : "Playing status or role was not fully confirmed when this pick was made."}</p> : null}
-      {report?.customer ? <PickHighlights copy={report.customer} candidate={row.decision?.most_likely} opponent={row.opponent} /> : <p className="mt-3 text-sm text-paper/80">{deskPickReason(row)}</p>}
-      {report?.customer?.caution ? <p className="mt-3 text-xs text-amber-200">Main risk: {firstSentence(report.customer.caution)}</p> : null}
+      {currentPolicy && !decision.recommended_bet ? <p className="mt-3 text-sm text-amber-200">No qualifying bet. {decision.no_bet_reason || "The current evidence and price have not cleared every recommendation check."}</p> : null}
+      {currentPolicy && !decision.recommended_bet ? decision.research_candidate ? <ResearchStatus candidate={decision.research_candidate} /> : <p className="mt-2 text-xs text-mute">Most likely scorer forecast. No researched choice passed the available evidence and price checks.</p> : null}
+      {decision?.current_actionability?.status === "unavailable" ? <p role="status" className="mt-3 text-sm text-amber-200">Saved recommendation is not currently actionable. {decision.current_actionability.reasons.join(" ")}</p> : null}
+      {decision?.current_actionability?.current_price != null && (decision.current_actionability.current_price !== row.book_price || decision.current_actionability.current_bookmaker !== row.bookmaker) ? <p className="mt-2 text-xs text-mute">Latest checked odds: {american(decision.current_actionability.current_price)} at {decision.current_actionability.current_bookmaker || "unknown sportsbook"}. The saved record keeps the original price.</p> : null}
+      {report?.customer ? <PickHighlights copy={report.customer} /> : <p className="mt-3 text-sm text-paper/80">{deskPickReason(row)}</p>}
+      {risk ? <p className="mt-3 text-xs text-amber-200">Main risk: {risk}</p> : null}
       <p className="mt-2 text-xs text-mute">Saved at {row.bookmaker || "unknown sportsbook"}{row.source_timestamp ? ` · checked ${kickoffParts(row.source_timestamp).day}, ${kickoffParts(row.source_timestamp).time}` : " · check time unavailable"}. Confirm current odds before using this pick.</p>
-      <PriceNote candidate={row.decision?.most_likely} />
+      <PriceNote candidate={selected} />
+      {currentPolicy && decision.most_likely && decision.most_likely.player_id !== row.player_id ? <div className="mt-4 rounded border border-paper/15 p-3 text-sm">
+        <p className="font-semibold">Most likely scorer: {decision.most_likely.name}</p>
+        <p className="mt-1 text-xs text-mute">{pct(decision.most_likely.probability, 0)} chance · {american(decision.most_likely.american)} saved odds. This forecast is separate from the betting recommendation.</p>
+        {decision.most_likely_comparison?.text ? <p className="mt-2 text-xs text-paper/80">{decision.most_likely_comparison.text}</p> : null}
+      </div> : currentPolicy && decision.most_likely?.player_id === row.player_id && (decision.research_candidate || decision.recommended_bet) ? <p className="mt-3 text-xs text-mute">This player is also the most likely scorer in the saved forecast.</p> : null}
       {row.decision ? <PriceDecision row={row} /> : null}
       <PickAnalysis row={row} />
     </>}
@@ -279,7 +311,9 @@ function DeskPickCard({ row }: { row: PropRow }) {
 
 function PickAnalysis({ row }: { row: PropRow }) {
   const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<PropRow | null>(null);
+  const snapshot = analysisSnapshotKey(row);
+  const [loaded, setLoaded] = useState<{ snapshot: string; row: PropRow } | null>(null);
+  const detail = loaded?.snapshot === snapshot ? loaded.row : null;
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -289,13 +323,12 @@ function PickAnalysis({ row }: { row: PropRow }) {
     const params = new URLSearchParams({ league: row.league_id, date: kickoffDate(row.kickoff_utc), game_id: row.game_id, detail: "full" });
     browserGet<BoardPayload>(`/v1/anytime-td/replay?${params}`, ctrl.signal).then(payload => {
       if (ctrl.signal.aborted) return;
-      const found = payload.rows.find(r => r.player_id === row.player_id && !r.locked);
-      const current = found;
-      if (!current) throw new Error("Selection changed; refresh the board");
-      setDetail(current);
+      const current = payload.rows.find(r => r.game_id === row.game_id && r.player_id === row.player_id && !r.locked);
+      if (!current || analysisSnapshotKey(current) !== snapshot) throw new Error("Selection snapshot changed; refresh the board");
+      setLoaded({ snapshot, row: current });
     }).catch(() => { if (!ctrl.signal.aborted) setError(true); });
     return () => ctrl.abort();
-  }, [open, retry, row.game_id, row.player_id]);
+  }, [open, retry, snapshot]);
   const report = detail?.desk_analysis?.scouting_report;
   return <details className="mt-4 border-t border-paper/15 pt-3" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer text-sm font-semibold text-gold">More analysis</summary>
@@ -309,36 +342,49 @@ function PickAnalysis({ row }: { row: PropRow }) {
   </details>;
 }
 
-function firstSentence(text: string): string {
-  return text.trim().split(/(?<=[.!?])\s+(?=[A-Z])/)[0] || "";
-}
-
-function PickHighlights({ copy, candidate, opponent }: { copy: TdCustomerExplanation; candidate?: TdDecisionCandidate; opponent: string }) {
-  const research = candidate?.research;
-  const qb = research?.quarterback;
-  const receiving = candidate?.position === "WR" || candidate?.position === "TE";
-  const role = receiving && qb?.usable && qb.player_redzone_targets > 0
-    ? `${qb.player_redzone_targets} red-zone targets and ${qb.receiving_tds} receiving TDs with ${qb.name || "the expected quarterback"} across ${qb.games} games.`
-    : firstSentence(copy.why);
-  const defense = research?.opponent;
-  const games = research?.opponent_games || 0;
-  const group = candidate?.position === "TE" ? "tight ends" : candidate?.position === "WR" ? "wide receivers" : candidate?.position === "QB" ? "quarterbacks" : "running backs";
-  const matchup = defense && games > 0 && (receiving ? defense.targets > 0 : defense.carries > 0)
-    ? receiving
-      ? `${opponent} allowed ${defense.receiving_tds} receiving TDs and ${(defense.receiving_yards / games).toFixed(0)} yards per game to ${group} across ${games} games.`
-      : `${opponent} allowed ${(defense.rushing_yards / defense.carries).toFixed(1)} yards per carry and ${defense.rushing_tds} rushing TDs to ${group} across ${games} games.`
-    : firstSentence(copy.matchup);
+function PickHighlights({ copy }: { copy: TdCustomerExplanation }) {
+  // These are the saved decision's evidence and qualifications. Positional totals
+  // must not replace its opportunity-adjusted matchup or remove sample warnings.
   return <ul aria-label="Key reasons" className="mt-3 list-disc space-y-1.5 pl-4 text-sm leading-relaxed text-paper/85">
-    {[role, matchup].filter(Boolean).map((fact, i) => <li key={i}>{fact}</li>)}
+    {[copy.why, copy.matchup].filter(Boolean).map((fact, i) => <li key={i}>{fact}</li>)}
   </ul>;
 }
 
-function PriceNote({ candidate }: { candidate?: TdDecisionCandidate }) {
+function analysisSnapshotKey(row: PropRow): string {
+  const decision = row.decision;
+  const candidate = (value?: TdDecisionCandidate | null) => value && [value.player_id, value.probability,
+    value.american, value.bookmaker, value.source_at, value.bet_qualified, value.qualification_blockers,
+    value.research_basis, value.research_provisional, value.evidence_tier, value.football_case,
+    value.stress_low, value.stress_high, value.conservative_expected_return];
+  return JSON.stringify([row.league_id, row.game_id, row.player_id, row.forecast,
+    row.book_price, row.bookmaker, row.source_timestamp, decision?.version, decision?.selection_kind,
+    decision?.no_bet_reason, decision?.most_likely_comparison, candidate(decision?.selected), candidate(decision?.recommended_bet),
+    candidate(decision?.research_candidate), candidate(decision?.most_likely), candidate(decision?.value_candidate),
+    row.desk_analysis?.scouting_report?.customer]);
+}
+
+function hasRecommendationLanes(decision: PropRow["decision"]): decision is NonNullable<PropRow["decision"]> {
+  return !!decision && ("recommended_bet" in decision || "research_candidate" in decision);
+}
+
+function ResearchStatus({ candidate }: { candidate: TdDecisionCandidate }) {
+  if (candidate.bet_qualified) return null;
+  return <p className="mt-2 text-xs text-mute">
+    {candidate.research_basis === "point_estimate"
+      ? "Football and price research using the saved point estimate. A conservative college probability range and validated betting edge are not established."
+      : "Football and price research. This selection is not an approved betting recommendation."}
+    {candidate.research_provisional ? " Playing status or current role still needs confirmation." : ""}
+    {candidate.primary_research_blockers?.length ? ` Outside the primary research policy: ${candidate.primary_research_blockers.join(" ")}` : ""}
+  </p>;
+}
+
+function PriceNote({ candidate }: { candidate?: TdDecisionCandidate | null }) {
+  if (candidate?.research_basis === "point_estimate") return <p className="mt-2 text-xs text-amber-200">{candidate.price_status === "no_fresh_price" ? "Current verified odds are missing. " : ""}No conservative target price is available; the point-estimate price comparison is unvalidated.</p>;
   if (!candidate || candidate.price_supported) return null;
   const stale = candidate.price_status === "no_fresh_price";
   return <p className="mt-2 text-xs text-amber-200">
     {stale ? "Check current odds. " : ""}
-    {candidate.minimum_american != null ? `Target odds: ${american(candidate.minimum_american)} or better.` : stale ? "" : "Saved odds do not pass our value check."}
+    {candidate.minimum_american != null ? `Target odds: ${american(candidate.minimum_american)} or better.` : stale ? "" : candidate.stress_low === null ? "No conservative scoring range is available for a value check." : "Saved odds do not pass our value check."}
   </p>;
 }
 
@@ -346,8 +392,8 @@ function CustomerDetails({ copy, name }: { copy: TdCustomerExplanation; name: st
   return <section className="space-y-3 text-sm leading-relaxed">
     <h3 className="font-semibold text-paper">{name}</h3>
     <p className="text-paper/80">{copy.why}</p><p className="text-paper/80">{copy.matchup}</p>
-    {copy.evidence?.length ? <ul className="list-disc space-y-2 pl-4 text-paper/80">{copy.evidence.map((fact, i) => <li key={i}>{fact}</li>)}</ul> : null}
-    <p className="text-paper/75"><span className="font-semibold text-amber-200">The risk: </span>{copy.caution}</p>
+    {copy.structured_evidence?.facts.length ? <ul aria-label="Saved source facts" className="list-disc space-y-2 pl-4 text-paper/80">{copy.structured_evidence.facts.map((fact, i) => <li key={i}>{fact.text}{fact.source || fact.window ? <span className="block text-xs text-mute">{[fact.source, fact.window].filter(Boolean).join(" · ")}{fact.estimated ? " · Estimated" : ""}</span> : null}</li>)}</ul> : copy.evidence?.length ? <ul className="list-disc space-y-2 pl-4 text-paper/80">{copy.evidence.map((fact, i) => <li key={i}>{fact}</li>)}</ul> : null}
+    <p className="text-paper/75"><span className="font-semibold text-amber-200">The risk: </span>{copy.main_risk || copy.caution}</p>
     <p className="text-paper/80">{copy.price}</p>
     {copy.comparison ? <div><h4 className="font-semibold text-paper">{copy.comparison.heading}</h4><p className="mt-1 text-paper/80">{copy.comparison.text}</p></div> : null}
     <p className="text-xs text-mute">{copy.research_note}</p>
@@ -358,17 +404,36 @@ function DailyDecisionResults({ rows }: { rows: PropRow[] }) {
   const captured = rows.filter(r => !r.locked && r.retrospective === false && r.decision);
   if (!captured.length) return null;
   return <section aria-label="Separate pregame strategy records" className="grid gap-3 sm:grid-cols-2">
-    {([['most_likely', 'Main-pick record'], ['value_candidate', 'Alternative-pick record']] as const).map(([lane, label]) => {
+    {([['most_likely', 'Most-likely scorer outcomes'], ['research_candidate', 'Researched choice outcomes'], ['value_candidate', 'Research-alternative outcomes']] as const).map(([lane, label]) => {
       const results = captured.map(r => r.decision_results?.[lane]).filter(Boolean);
+      if (!results.length) return null;
       const wins = results.filter(r => r?.result === 'scored').length;
       const losses = results.filter(r => r?.result === 'blank').length;
+      const voids = results.filter(r => r?.result === 'void').length;
+      const legacyQualified = captured.filter(r => !hasRecommendationLanes(r.decision) && r.decision_results?.value_candidate?.bet_qualified).length;
       return <div key={lane} className="rounded border border-paper/15 p-3 text-sm">
         <p className="font-semibold">{label}</p>
-        <p className="mt-1">{wins} wins · {losses} losses · {results.length - wins - losses} pending</p>
+        <p className="mt-1">{wins} wins · {losses} losses · {results.length - wins - losses - voids} pending{voids ? ` · ${voids} void` : ""}</p>
         <p className="mt-1 text-xs text-mute">Picks saved before kickoff. Past-game reruns are excluded.</p>
-        {lane === 'value_candidate' ? <p className="mt-1 text-xs text-mute">{results.filter(r => r?.bet_qualified).length} had fresh odds that passed the value check. Scorer results and betting returns are tracked separately.</p> : null}
+        {lane !== 'most_likely' ? <p className="mt-1 text-xs text-mute">Research selections are not bets. {lane === 'value_candidate' && legacyQualified ? `${legacyQualified} older alternatives had qualifying saved prices under their original policy. ` : ""}Scorer results and betting returns are tracked separately.</p> : null}
       </div>;
     })}
+  </section>;
+}
+
+function RecommendationResults({ record }: { record?: TdDecisionRecord }) {
+  if (!record) return null;
+  const units = record.hypothetical_unit_profit;
+  const signedUnits = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}u`;
+  return <section aria-label="Qualified recommendation returns" className="rounded border border-paper/20 p-4">
+    <h3 className="font-semibold">Qualified recommendation record</h3>
+    <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+      <div><p className="text-xs text-mute">Net units</p><p className="mt-1 font-mono">{units == null ? "—" : signedUnits(units)}</p></div>
+      <div><p className="text-xs text-mute">Return on stake</p><p className="mt-1 font-mono">{record.roi == null ? "—" : `${(record.roi * 100).toFixed(1)}%`}</p></div>
+      <div><p className="text-xs text-mute">Settled stake</p><p className="mt-1 font-mono">{record.total_staked == null ? "—" : `${record.total_staked.toFixed(0)}u`}</p></div>
+      <div><p className="text-xs text-mute">Maximum drawdown</p><p className="mt-1 font-mono">{record.max_drawdown == null ? "—" : `${record.max_drawdown.toFixed(2)}u`}</p></div>
+    </div>
+    <p className="mt-3 text-xs text-mute">{record.wins} wins · {record.losses} losses · {record.pending} pending. One unit risked at each qualified pregame recommendation's saved price. Research picks, scorer forecasts, and past-game reruns are excluded.</p>
   </section>;
 }
 
@@ -380,13 +445,14 @@ function PriceDecision({ row }: { row: PropRow }) {
   return <section aria-label="Scorer and price decision" className="mt-4 border-t border-paper/15 pt-4 text-sm">
       {value && value.player_id !== row.player_id ? <div className={`relative rounded-lg p-3 ${settled === 'scored' ? 'border border-green-500 bg-green-950/40' : settled === 'blank' ? 'border border-red-500 bg-red-950/40' : 'bg-black/15'}`}>
         {settled === 'scored' || settled === 'blank' ? <span aria-label={settled === 'scored' ? 'Win' : 'Loss'} className={`absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-xl font-bold ${settled === 'scored' ? 'bg-green-500 text-black' : 'bg-red-500 text-white'}`}>{settled === 'scored' ? '\u2713' : '\u2715'}</span> : null}
-        <p className="text-xs font-semibold uppercase tracking-wide text-gold">Alternate pick</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-gold">{hasRecommendationLanes(d) ? "Research alternative" : "Alternate pick"}</p>
         <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 pr-8"><p className="font-display text-2xl">{value.name}</p><p className="text-xs text-mute">{pct(value.probability, 0)} chance · <span className="font-mono text-paper">{american(value.american)}</span> saved odds</p></div>
         <DecisionResult result={settled} />
-        {value.customer ? <PickHighlights copy={value.customer} candidate={value} opponent={value.team === row.team ? row.opponent : row.team} /> : <p className="mt-2 text-xs text-mute">Detailed reasoning was not saved with this pick.</p>}
+        {value.customer ? <PickHighlights copy={value.customer} /> : <p className="mt-2 text-xs text-mute">Detailed reasoning was not saved with this pick.</p>}
+        {hasRecommendationLanes(d) ? <ResearchStatus candidate={value} /> : null}
         {value.customer?.caution?.includes("before kickoff") || value.cautions?.some(c => /injury designation|playing status/i.test(c)) ? <p className="mt-2 text-xs text-amber-200">Check playing status before kickoff.</p> : null}
         <PriceNote candidate={value} />
-      </div> : <p className="text-xs text-mute">{d.alternative_status === "withheld_availability" || d.alternative_status === "availability_update_pending" ? "Alternate is being updated after a playing-status change." : "A second eligible scorer is not available yet."}</p>}
+      </div> : <p className="text-xs text-mute">{d.alternative_status === "withheld_availability" || d.alternative_status === "availability_update_pending" ? "Alternate is being updated after a playing-status change." : d.alternative_status === "no_supported_alternative" ? (d.alternative_note || "No second researched choice passed the available evidence and price checks.") : "A second eligible scorer is not available yet."}</p>}
   </section>;
 }
 
@@ -396,9 +462,9 @@ function PlayerComparison({ row }: { row: PropRow }) {
   return <details className="text-sm"><summary className="cursor-pointer font-semibold text-gold">Compare other players</summary>
       <div className="overflow-x-auto"><table className="w-full text-left text-xs"><caption className="sr-only">Scoring chances and saved odds for other players</caption>
         <thead className="text-mute"><tr><th scope="col" className="py-2">Player</th><th scope="col">Chance to score</th><th scope="col">Saved odds</th><th scope="col">Football case</th></tr></thead>
-        <tbody>{d.alternatives.map(p => <tr key={p.player_id} className="border-t border-paper/10"><th scope="row" className="py-2 pr-2 font-normal">{p.name}</th><td>{pct(p.probability, 0)}</td><td>{american(p.american)}</td><td>{p.football_case?.supported === false ? "No goal-line or red-zone role" : (p.research_rank?.advantages ?? []).map(a => ({opponent_scoring_area_weakness:'Opponent weakness',quarterback_redzone_role:'QB red-zone connection',growing_role:'Growing role',concentrated_scoring_role:'Scoring-area role',game_script_role:'Game-script role'}[a] || a)).join('; ') || 'No distinct advantage established'}</td></tr>)}</tbody>
+        <tbody>{d.alternatives.map(p => <tr key={p.player_id} className="border-t border-paper/10"><th scope="row" className="py-2 pr-2 font-normal">{p.name}</th><td>{pct(p.probability, 0)}</td><td>{american(p.american)}</td><td>{p.football_case?.reasons?.find(fact => ['scoring_area', 'historical_scoring_area', 'current_role'].includes(fact.kind))?.text || (p.football_case?.supported === false ? "A scoring-area role is not established in the saved evidence" : (p.research_rank?.advantages ?? []).map(a => ({opponent_scoring_area_weakness:'Opponent scoring-area weakness',opponent_channel_benchmark:'Overall channel matchup benchmark',quarterback_redzone_role:'QB red-zone connection',growing_role:'Growing role',concentrated_scoring_role:'Scoring-area role',game_script_role:'Game-script role'}[a] || a)).join('; ') || 'No distinct advantage established')}</td></tr>)}</tbody>
       </table></div>
-      <p className="text-xs text-mute">Main and alternative scorers have separate hit records. Only a fresh qualifying price can count toward hypothetical betting returns.</p>
+      <p className="text-xs text-mute">Scorer outcomes are informational. Betting returns count only approved pregame recommendations at their saved prices.</p>
       </details>;
 }
 

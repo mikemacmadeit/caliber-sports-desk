@@ -4,7 +4,7 @@ import type { PropRow, TdCustomerExplanation, TdDecisionCandidate } from "@/lib/
 export function withScoringRoleAlternate(row: PropRow): PropRow {
   const decision = row.decision;
   const current = decision?.value_candidate;
-  if (!decision || !current || current.player_id === row.player_id) return row;
+  if (!decision || !decision.most_likely || "recommended_bet" in decision || !current || current.player_id === row.player_id) return row;
   const recorded = row.decision_results?.value_candidate?.result;
   const status = row.game_status || "";
   if (recorded === "scored" || recorded === "blank" || status === "final" || status === "in_progress") return row;

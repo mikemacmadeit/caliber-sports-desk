@@ -8,9 +8,15 @@
   "scripts": {
     "web": "npm run dev -w web",
     "web:build": "npm run build -w web",
-    "web:typecheck": "tsc --noEmit -p apps/web/tsconfig.json"
+    "web:typecheck": "tsc --noEmit -p apps/web/tsconfig.json",
+    "test:web": "node --test tests/web_contracts.cjs tests/test_desk_replay_ui.cjs tests/test_anytime_td_navigation.cjs tests/test_research_forms.cjs",
+    "test:browser:build": "node scripts/build-browser-tests.cjs",
+    "test:browser": "playwright test"
   },
   "overrides": {
     "postcss": "8.5.33"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
   }
 }

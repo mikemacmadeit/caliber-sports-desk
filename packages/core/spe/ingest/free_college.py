@@ -100,13 +100,23 @@ def summarize(frame, games, members, player_ids, aliases, observed_at):
         t = team_stats.setdefault(key,{"game_id":game["game_id"],"team_id":team,
             "opponent_id":away if team==home else home,"kickoff_utc":game["kickoff_utc"],
             "observed_at":observed_at,"source":"sportsdataverse_espn", "touches":0,"identified":0,
-            "field_known":0, "rushes":0,"targets":0,"identified_rushes":0,"identified_targets":0})
+            "field_known":0, "rushes":0,"targets":0,"identified_rushes":0,"identified_targets":0,
+            "rush_field_known":0, "target_field_known":0,
+            "inside5_carries":0, "inside20_carries":0,
+            "inside5_targets":0, "inside20_targets":0})
         kind = "rush" if pd.notna(row.get("rush")) and row["rush"] == True else "target"
         t["touches"] += 1
         t["rushes" if kind=="rush" else "targets"] += 1
         yard = row.get("start.yardsToEndzone")
         field_known = pd.notna(yard) and 0 <= float(yard) <= 100
         t["field_known"] += int(field_known)
+        t[kind+"_field_known"] += int(field_known)
+        # Team denominators include unidentified players. Summing identified
+        # player rows would exaggerate a known player's scoring-area share.
+        if field_known:
+            for distance in (5, 20):
+                if float(yard) <= distance:
+                    t[f"inside{distance}_"+("carries" if kind=="rush" else "targets")] += 1
         external = external_id(row["rusher_player_id" if kind=="rush" else "receiver_player_id"])
         player = player_ids.get(external)
         if not player or (gid,player,team) not in members:
@@ -129,11 +139,18 @@ def summarize(frame, games, members, player_ids, aliases, observed_at):
         t["field_coverage"] = t["field_known"]/t["touches"]
         t["rush_coverage"] = t["identified_rushes"]/t["rushes"] if t["rushes"] else 1.
         t["target_coverage"] = t["identified_targets"]/t["targets"] if t["targets"] else 1.
+        t["rush_field_coverage"] = t["rush_field_known"]/t["rushes"] if t["rushes"] else 1.
+        t["target_field_coverage"] = t["target_field_known"]/t["targets"] if t["targets"] else 1.
     for (gid,team,_),p in player_stats.items():
         t=team_stats[(gid,team)]
         p["identity_coverage"]=min(t["identity_coverage"],t["field_coverage"])
         p["rush_coverage"]=min(t["rush_coverage"],t["field_coverage"])
         p["target_coverage"]=min(t["target_coverage"],t["field_coverage"])
+        # Keep the fitted legacy coverage inputs unchanged. These additional
+        # facts allow editorial evidence to evaluate each channel separately.
+        for kind in ("rush", "target"):
+            p[kind+"_identity_coverage"] = t[kind+"_coverage"]
+            p[kind+"_field_coverage"] = t[kind+"_field_coverage"]
     return {"opportunity_games":list(team_stats.values()),"players":list(player_stats.values())}, {
         "matched_team_games":len(team_stats),"player_games":len(player_stats),
         "unmatched_games":len(unmatched_games),"team_conflict_plays":conflicts,

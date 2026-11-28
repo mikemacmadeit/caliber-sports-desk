@@ -6,11 +6,20 @@ proven accuracy thresholds. They prevent a price alone from becoming a pick.
 import math
 
 
+def _repeated(path):
+    """A share from a single recent game is a spike, not a role. Older cards omit the count."""
+    games = path.get('recent_games')
+    return True if games is None else games >= 2
+
+
 def number(value):
     return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def assess(row):
+    if row.get('league_id') == 'fbs':
+        from spe.models.player_td.college_evidence import assess_college
+        return assess_college(row)
     analysis = row.get('desk_analysis') or {}
     f = analysis.get('features') or {}
     projection = (analysis.get('combination') or {}).get('scoring_paths') or {}
@@ -33,7 +42,8 @@ def assess(row):
             'source':'PFR snap counts via nflverse', 'window':'up to six prior games'})
     near_keys = {'rush_5','rush_10','rush_20','rec_endzone','rec_redzone'}
     near = [p for p in paths if p['path'] in near_keys and p.get('player_sample',0) >= 2
-        and p.get('recent_share',0) >= .10 and p.get('projected_opportunities',0) >= .25]
+        and p.get('recent_share',0) >= .10 and p.get('projected_opportunities',0) >= .25
+        and _repeated(p)]
     deep = [p for p in paths if p['path']=='rec_deep' and p.get('player_sample',0)>=4
         and p.get('projected_opportunities',0)>=1 and p.get('opponent_position_sample',0)>=10
         and p.get('opponent_rate_ratio',0)>=1.1]

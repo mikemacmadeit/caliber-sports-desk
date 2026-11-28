@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { DayStrip, EmptyDay } from "@/components/DayStrip";
+import { PublicRecord } from "@/components/PublicRecord";
 import { LeagueToggle } from "@/components/LeagueToggle";
 import { PageHeader } from "@/components/PageHeader";
 import { PropBoard } from "@/components/PropBoard";
@@ -68,6 +69,7 @@ export default async function PropsPage({
           extra={{ market }}
         />
       ) : null}
+      <PublicRecord league={league} />
       {daysError ? (
         <div className="plate border border-gold/30 px-6 py-4 text-sm text-mute">
           <p>The day list is taking a moment. The picks below still load.</p>

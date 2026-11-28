@@ -247,6 +247,7 @@ def checkout(request: Request, session: Session = Depends(db_session)) -> dict:
     user = user_from_request(request, session)
     if user is None:
         raise HTTPException(401, "Log in first.")
+    _reserve(request, session, "checkout", user.email)
     try:
         url = create_checkout(user)
     except BillingError as exc:
@@ -259,6 +260,7 @@ def portal(request: Request, session: Session = Depends(db_session)) -> dict:
     user = user_from_request(request, session)
     if user is None:
         raise HTTPException(401, "Log in first.")
+    _reserve(request, session, "billing_portal", user.email)
     try:
         url = create_portal(user)
     except BillingError as exc:
@@ -271,6 +273,7 @@ def confirm(body: CheckoutConfirm, request: Request, session: Session = Depends(
     user = user_from_request(request, session)
     if user is None:
         raise HTTPException(401, "Log in first.")
+    _reserve(request, session, "billing_confirm", user.email)
     try:
         confirm_checkout(session, user, body.session_id)
     except BillingError as exc:

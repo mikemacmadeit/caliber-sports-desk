@@ -23,7 +23,13 @@ def reference_quote(row):
         'age_hours':(cutoff-source).total_seconds()/3600}
 
 
-def quote_value(row):
+def quote_value(row, *, require_source=False):
+    # Capturing an old cached number now does not establish bookmaker freshness.
+    # Keep the historical selector's contract; v6 requires provider provenance.
+    if require_source:
+        bookmaker = row.get('bookmaker')
+        if not isinstance(bookmaker, str) or not bookmaker.strip() or not as_utc(row.get('price_source_at')):
+            return None
     quote = reference_quote(row)
     return quote if quote and quote['age_hours'] <= MAX_PRICE_AGE_HOURS else None
 

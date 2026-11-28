@@ -209,6 +209,9 @@ export type TdPriceCase = {
 
 export type TdCustomerExplanation = {
   evidence?: string[];
+  structured_evidence?: { information_cutoff?: string | null; source?: string; evidence_tier?: string;
+    facts: { kind: string; text: string; source?: string; window?: string; sample_size?: number; estimated?: boolean }[] };
+  main_risk?: string;
   version: string; label: string; chance: string; why: string; matchup: string;
   caution: string; price: string; research_note: string;
   comparison: { heading: string; text: string } | null;
@@ -245,25 +248,54 @@ export type TdDecisionCandidate = {
     opponent?: { targets: number; receiving_yards: number; receiving_tds: number; carries: number; rushing_yards: number; rushing_tds: number };
   } | null;
   research_selected?: boolean;
-  minimum_american?: number;
+  minimum_american?: number | null;
+  research_basis?: "point_estimate" | "conservative_scenario" | null;
+  research_provisional?: boolean;
+  research_expected_return?: number | null;
+  conservative_expected_return?: number | null;
+  evidence_tier?: string;
+  research_blockers?: string[];
+  primary_research_blockers?: string[];
+  research_eligible?: boolean;
+  football_blockers?: string[];
+  price_blockers?: string[];
+  availability_blockers?: string[];
+  probability_blockers?: string[];
   research_rank?: { score: number; supported: boolean; advantages: string[]; scoring_area_opportunities?: number; note: string };
   customer?: TdCustomerExplanation;
   football_case?: { supported: boolean; reasons: { kind: string; text: string; source: string; window: string }[];
-    cautions: string[]; missing: string[] };
+    cautions: string[]; missing: string[]; evidence_tier?: string; evidence_strength?: string };
   player_id: string; name: string; team: string; position: string | null;
-  probability: number; stress_low: number; stress_high: number;
+  probability: number; stress_low: number | null; stress_high: number | null;
   american: number | null; bookmaker: string | null; source_at: string | null;
   break_even: number | null; model_edge: number | null; expected_return: number | null;
   stress_edge: number | null; price_supported: boolean; cautions: string[];
+  bet_qualified?: boolean; qualification_blockers?: string[];
+  main_risk?: string;
+  most_likely_comparison?: { player_id: string; name: string; reason: string; text: string } | null;
   price_status: string; uncertainty_note: string;
 };
 
+export type TdDecisionLane = "most_likely" | "value_candidate" | "recommended_bet" | "research_candidate" | "selected";
+export type TdDecisionRecord = {
+  saved_pregame?: number; wins: number; losses: number; pending: number;
+  priced_bets?: number; settled_bets?: number; total_staked?: number;
+  hypothetical_unit_profit: number | null; roi?: number | null; max_drawdown?: number | null;
+};
+
 export type PropRow = {
-  decision_results?: Partial<Record<"most_likely" | "value_candidate", { result: string; hypothetical_unit_profit: number | null; bet_qualified?: boolean }>>;
+  decision_results?: Partial<Record<TdDecisionLane, { result: string; hypothetical_unit_profit: number | null; bet_qualified?: boolean }>>;
   decision?: { version: string; status: string; reason: string; policy: string; validation_note: string;
     eligible_candidates: number; price_supported_candidates: number;
     alternative_status?: string; alternative_note?: string;
-    most_likely: TdDecisionCandidate; value_candidate: TdDecisionCandidate | null;
+    most_likely: TdDecisionCandidate | null; value_candidate: TdDecisionCandidate | null;
+    recommended_bet?: TdDecisionCandidate | null; research_candidate?: TdDecisionCandidate | null;
+    runner_up?: TdDecisionCandidate | null; baseline_selected?: TdDecisionCandidate | null;
+    no_bet_reason?: string | null;
+    most_likely_comparison?: { player_id: string; name: string; reason: string; text: string } | null;
+    selection_kind?: "recommended_bet" | "research_candidate" | "forecast_only";
+    current_actionability?: { status: "available" | "unavailable"; checked_at: string; reasons: string[];
+      current_price: number | null; current_bookmaker: string | null };
     selected: TdDecisionCandidate; alternatives: TdDecisionCandidate[] };
   retrospective?: boolean;
   replay_selection?: "historical_price_edge" | "scorer_only" | "balanced_scorer" | "scoring_case";

@@ -24,7 +24,7 @@ from spe.ingest.odds_budget import (
     reserve_credits,
     spendable_for_bucket,
 )
-from spe.ingest.odds_live import _interleave_leagues, _match_events, _market_bucket, _recently_fetched  # shared matching/dedupe
+from spe.ingest.odds_live import _adaptive_min_age, _interleave_leagues, _match_events, _market_bucket, _recently_fetched  # shared matching/dedupe
 from spe.ingest.snapshots import append_raw
 from spe.ingest.store import upsert_coverage
 from spe.ingest.values import as_float, as_int, as_str
@@ -76,14 +76,16 @@ def ingest_odds_spreads(
     adapter = adapter or OddsApiAdapter()
     ensure_point_spread_market(session)
     # The public scoreboard still has today's number when the credit reserve is empty.
-    try:
-        from spe.ingest.espn_spreads import store_public_spreads
+    # Fixture runs must not reach a live external provider.
+    if fixture_events is None and fixture_odds is None:
+        try:
+            from spe.ingest.espn_spreads import store_public_spreads
 
-        store_public_spreads(session, now=now, leagues=leagues)
-    except Exception:
-        import logging
+            store_public_spreads(session, now=now, leagues=leagues)
+        except Exception:
+            import logging
 
-        logging.getLogger(__name__).warning("Public scoreboard spreads were not saved", exc_info=True)
+            logging.getLogger(__name__).warning("Public scoreboard spreads were not saved", exc_info=True)
     # Older ticks matched "Michigan" inside "Michigan State" and stored the dog number on the favorite.
     reassign_spread_sides(session)
     if not adapter.api_key and not fixture_events:
@@ -149,7 +151,8 @@ def ingest_odds_spreads(
             break
         dedupe_id = _spread_dedupe_id(str(event["id"]))
         # Dedupe against prior *spreads* fetches only — not props (bare event id).
-        if fixture_odds is None and _recently_fetched(session, dedupe_id, now, timedelta(minutes=20)):
+        spread_age = _adaptive_min_age(game, now, timedelta(minutes=1440))
+        if fixture_odds is None and _recently_fetched(session, dedupe_id, now, spread_age):
             totals["events_skipped"] += 1
             totals["skipped_dedup"] += 1
             continue

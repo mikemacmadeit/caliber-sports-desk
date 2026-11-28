@@ -20,6 +20,14 @@ Settlement uses explicit market-specific ESPN summary results. Return touchdowns
 
 ## Cadence and failure handling
 
+The settlement lane also revisits up to five older final games per run, advancing
+a persisted cursor in `board_snapshots` and wrapping at the end of the archive.
+The bound limits provider traffic; a full sweep takes multiple cycles. Operators
+can call `spe.publishing.boxes.ingest(session, game_ids=[...])` inside the normal
+settlement transaction/lock for a targeted recheck, followed by ledger settlement.
+Failed fetches remain visible and are revisited on a later sweep. See
+[RELEASE_READINESS.md](RELEASE_READINESS.md) for recovery and release checks.
+
 - Odds, forecasts, boards and publication: every 5 minutes. The Odds API's existing adaptive polling and daily credit budget still apply. A budget stop is a visible degraded run; the budget is not increased automatically.
 - TD picks and simulations: every 5 minutes on the separate touchdown lane.
 - NFL/FBS availability and weather: every 15 minutes. A missing key or blocked plan stays visible and never means healthy.

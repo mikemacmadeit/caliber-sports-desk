@@ -42,21 +42,22 @@ def test_unknown_and_new_qb_does_not_borrow_previous_quarterbacks_split():
     assert contextual_share(.3,'rec_redzone',players['a']['series'],offense,facts['a'])==.3
 
 
-def test_football_advantage_can_select_alternative_ahead_of_higher_probability():
+def test_supported_matchup_with_a_better_price_can_become_main_recommendation():
     main=priced('main',.65,-250)
     volume=priced('volume',.40,250,.35)
-    matchup=priced('matchup',.36,300,.30)
+    matchup=priced('matchup',.36,350,.30)
     volume['desk_analysis']['combination']['scoring_paths']['paths'][0]['opponent_rate_ratio']=1
     pick=choose([main,volume,matchup])
-    assert pick['player_name']=='main'
-    assert pick['decision']['value_candidate']['name']=='matchup'
-    assert 'opponent_scoring_area_weakness' in pick['decision']['value_candidate']['research_rank']['advantages']
+    assert pick['player_name']=='matchup'
+    assert pick['decision']['most_likely']['name']=='main'
+    assert pick['decision']['recommended_bet']['name']=='matchup'
+    assert 'opponent_scoring_area_weakness' in pick['decision']['selected']['research_rank']['advantages']
 
 
 def test_expired_quote_retains_same_football_candidate_without_value_claim():
     main=priced('main',.65,-250)
     alt=priced('alternative',.4,250,.35)
-    fresh=choose([main,alt])['decision']['value_candidate']
+    fresh=choose([main,alt])['decision']['selected']
     assert fresh['price_supported']
     for r in (main,alt):
         old=(as_utc(r['forecast']['data_cutoff'])-timedelta(hours=12)).isoformat()

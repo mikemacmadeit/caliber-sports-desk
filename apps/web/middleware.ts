@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { allowedOrigin } from "@/lib/requestOrigin";
 
 export function middleware(request: NextRequest) {
   if (request.method !== "GET" && request.method !== "HEAD") {
-    const origin = request.headers.get("origin");
-    if (origin && origin !== request.nextUrl.origin) {
+    if (!allowedOrigin(request)) {
       return NextResponse.json({ detail: "Request origin is not allowed." }, { status: 403 });
     }
   }

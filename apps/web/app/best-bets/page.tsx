@@ -1,4 +1,5 @@
 import { BestBetsPanel } from "@/components/BestBetsPanel";
+import { PublicRecord } from "@/components/PublicRecord";
 import { PageHeader } from "@/components/PageHeader";
 import { LeagueToggle } from "@/components/LeagueToggle";
 import { DayStrip } from "@/components/DayStrip";
@@ -15,6 +16,7 @@ export default async function BestBetsPage({ searchParams }: { searchParams: Pro
       lede="Every spread and desk player prop from the day. Anytime touchdowns stay on their own page. Green is a win, red is a loss, and the day's total sits at the top."
       action={<LeagueToggle value={league} basePath="/best-bets" date={date} today={slateToday()} />} />
     {days ? <DayStrip today={days.today} dates={days.dates} selected={date} basePath="/best-bets" league={league} /> : null}
+    <PublicRecord league={league} />
     <BestBetsPanel key={`${league}:${date}`} league={league} date={date} />
   </div>;
 }

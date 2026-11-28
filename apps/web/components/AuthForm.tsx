@@ -1,5 +1,7 @@
 "use client";
 
+import { accountFetch } from "@/lib/authClient";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -17,7 +19,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     setPending(true);
     setError(null);
     try {
-      const res = await fetch(signup ? "/api/auth/signup" : "/api/auth/login", {
+      const res = await accountFetch(signup ? "/api/auth/signup" : "/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),

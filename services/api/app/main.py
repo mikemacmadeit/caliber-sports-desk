@@ -150,6 +150,13 @@ async def hide_calls_until_kickoff(request: Request, call_next):
 
 @app.middleware("http")
 async def private_api_responses(request: Request, call_next):
+    # Direct API cookie clients need the same origin boundary as the web proxy.
+    # Bearer clients prove possession explicitly; Stripe webhooks do not use sessions.
+    bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and request.cookies.get("caliber_session") and not bearer:
+        origin = request.headers.get("origin")
+        if origin and origin not in _cors_origins:
+            return JSONResponse({"detail": "Request origin is not allowed."}, status_code=403)
     response = await call_next(request)
     if request.url.path.startswith("/v1/"):
         response.headers["Cache-Control"] = "private, no-store"
@@ -1488,12 +1495,20 @@ def ats_track_record_endpoint(
 @app.get("/v1/ats/{game_id}/research")
 def ats_game_research(
     game_id: str,
+    request: Request,
     use_ai: bool = Query(False),
     session: Session = Depends(db_session),
 ) -> dict[str, Any]:
     from spe.models.ats.board_cache import load_board
     from spe.models.ats.research import explain_ats_matchup
 
+    if use_ai:
+        from app.access import user_from_request
+        from app.auth_routes import _reserve
+        user = user_from_request(request, session)
+        if user is None or not user.is_admin:
+            raise HTTPException(403, "Administrator access required for AI generation.")
+        _reserve(request, session, "ats_ai", user.email)
     board = load_board(session)
     prediction = next((r for r in board.get("rows") or [] if r["game_id"] == game_id), None)
     if prediction is None:
