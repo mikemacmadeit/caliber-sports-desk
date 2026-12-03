@@ -66,7 +66,7 @@ def test_stale_short_price_and_soft_number_stay_off():
 def test_best_chance_is_the_product_of_two_real_legs():
     rows = [
         _row(outcome_id="a", game_id="g1", player_id="p1", player_name="Alex", book_price=-110, forecast={"p_estimate": 0.60}),
-        _row(outcome_id="b", game_id="g2", player_id="p2", player_name="Blake", market_id="receptions", side="over", line=4.5, kickoff_utc="2026-11-08T21:00:00", book_price=100, forecast={"p_estimate": 0.52}),
+        _row(outcome_id="b", game_id="g2", player_id="p2", player_name="Blake", market_id="receptions", side="over", line=4.5, away_abbr="CCC", home_abbr="DDD", kickoff_utc="2026-11-08T21:00:00", book_price=100, forecast={"p_estimate": 0.52}),
     ]
     card = build_parlay_card(rows)
     ticket = card["tickets"][0]
@@ -402,6 +402,39 @@ def test_spread_tickets_use_the_model_side_and_skip_a_started_game():
     assert all("Cincinnati" not in leg["player_name"] for ticket in card["tickets"] for leg in ticket["legs"])
 
 
+def test_a_spread_ticket_does_not_bet_both_sides_of_one_game():
+    now = datetime(2026, 12, 3, 16, tzinfo=UTC)
+    rams = _spread(
+        "espn:nfl:401873096",
+        "2026-12-04T01:15:00+00:00",
+        "Kansas City Chiefs",
+        "Los Angeles Rams",
+        chance=0.57,
+    )
+    rams.update(ats_side="home", ats_team="Los Angeles Rams", ats_line=2.5, ats_probability=0.57)
+    chiefs = _spread(
+        "nfl:2026_13_KC_LA",
+        "2026-12-04T01:15:00+00:00",
+        "Kansas City Chiefs",
+        "Los Angeles Rams",
+        chance=0.62,
+    )
+    chiefs.update(ats_side="away", ats_team="Kansas City Chiefs", ats_line=-2.5, ats_probability=0.62)
+    bills = _spread(
+        "nfl:2026_13_BUF_NE",
+        "2026-12-04T18:00:00+00:00",
+        "Buffalo Bills",
+        "New England Patriots",
+        chance=0.55,
+    )
+    bills.update(ats_side="away", ats_team="Buffalo Bills", ats_line=-3.5, ats_probability=0.55)
+    alone = build_parlay_card([], spreads=[rams, chiefs], now=now)
+    assert [ticket for ticket in alone["tickets"] if ticket["kind"] == "spread"] == []
+    card = build_parlay_card([], spreads=[rams, chiefs, bills], now=now)
+    two = next(ticket for ticket in card["tickets"] if ticket["kind"] == "spread")
+    assert [leg["player_name"] for leg in two["legs"]] == ["Kansas City Chiefs", "Buffalo Bills"]
+
+
 def test_the_two_team_spread_ticket_takes_the_highest_cover_chances():
     now = datetime(2026, 11, 8, 16, 0, tzinfo=UTC)
     spreads = [
@@ -416,6 +449,85 @@ def test_the_two_team_spread_ticket_takes_the_highest_cover_chances():
     three = next(item for item in card["tickets"] if item["kind"] == "spread_three")
     assert [leg["player_name"] for leg in two["legs"]] == ["Mid Dogs", "Late Dogs"]
     assert {leg["player_name"] for leg in three["legs"]} == {"Early Dogs", "Next Dogs", "Last Dogs"}
+
+
+def test_one_game_mixes_a_side_a_scorer_and_a_prop():
+    now = datetime(2026, 12, 3, 16, tzinfo=UTC)
+    spread = _spread(
+        "nfl:2026_13_KC_LA",
+        "2026-12-04T01:15:00+00:00",
+        "Kansas City Chiefs",
+        "Los Angeles Rams",
+        chance=0.58,
+    )
+    spread.update(
+        ats_side="away",
+        ats_team="Kansas City Chiefs",
+        ats_line=-2.5,
+        ats_probability=0.58,
+        away_abbr="KC",
+        home_abbr="LA",
+        favored_side="away",
+        pick_probability=0.61,
+        away_moneyline=-150,
+        home_moneyline=130,
+    )
+    rows = [
+        _row(
+            outcome_id="td",
+            game_id="espn:nfl:401873096",
+            player_id="emmett",
+            player_name="Emmett Johnson",
+            book_price=290,
+            away_abbr="KC",
+            home_abbr="LA",
+            kickoff_utc="2026-12-04T01:15:00+00:00",
+            forecast={"p_estimate": 0.19, "ev_after_haircut": 0.02},
+        ),
+        _row(
+            outcome_id="rec",
+            game_id="espn:nfl:401873096",
+            player_id="rice",
+            player_name="Rashee Rice",
+            market_id="receptions",
+            side="over",
+            line=4.5,
+            book_price=-115,
+            away_abbr="KC",
+            home_abbr="LA",
+            kickoff_utc="2026-12-04T01:15:00+00:00",
+            forecast={"p_estimate": 0.54, "ev_after_haircut": 0.04},
+        ),
+        _row(
+            outcome_id="soft",
+            game_id="espn:nfl:401873096",
+            player_id="soft",
+            player_name="Soft Line",
+            market_id="rushing_yards",
+            side="over",
+            line=20.5,
+            book_price=-140,
+            away_abbr="KC",
+            home_abbr="LA",
+            kickoff_utc="2026-12-04T01:15:00+00:00",
+            forecast={"p_estimate": 0.91, "ev_after_haircut": 0.2},
+        ),
+    ]
+    card = build_parlay_card(rows, spreads=[spread], now=now)
+    mixes = [ticket for ticket in card["tickets"] if ticket["kind"] == "game"]
+    assert [ticket["title"] for ticket in mixes] == ["Same game"]
+    assert {leg["market_id"] for leg in mixes[0]["legs"]} == {"point_spread", "anytime_td", "receptions"}
+    assert {leg["player_name"] for leg in mixes[0]["legs"]} == {"Kansas City Chiefs", "Emmett Johnson", "Rashee Rice"}
+    assert all(leg["player_name"] != "Soft Line" for ticket in card["tickets"] for leg in ticket["legs"])
+    spread["ats_side"] = None
+    spread["ats_probability"] = None
+    spread["p_away_cover"] = None
+    spread["p_home_cover"] = None
+    moneyline = build_parlay_card(rows, spreads=[spread], now=now)
+    money = next(ticket for ticket in moneyline["tickets"] if ticket["kind"] == "game")
+    assert {leg["market_id"] for leg in money["legs"]} == {"moneyline", "anytime_td", "receptions"}
+    alone = build_parlay_card([], spreads=[spread], now=now)
+    assert [ticket for ticket in alone["tickets"] if ticket["kind"] == "game"] == []
 
 
 def test_posted_card_keeps_started_games_and_the_last_price():

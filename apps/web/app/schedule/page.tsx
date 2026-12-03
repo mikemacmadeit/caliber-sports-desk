@@ -3,6 +3,7 @@ import { CallCard } from "@/components/CallCard";
 import { DayStrip, EmptyDay } from "@/components/DayStrip";
 import { LeagueToggle } from "@/components/LeagueToggle";
 import { PageHeader } from "@/components/PageHeader";
+import { PublicRecord } from "@/components/PublicRecord";
 import { SlateBoard } from "@/components/SlateBoard";
 import { TodayPropPicks } from "@/components/TodayPropPicks";
 import { TodayTickets } from "@/components/TodayTickets";
@@ -10,6 +11,8 @@ import type { AtsRow } from "@/components/AtsBoard";
 import { apiGet, type ParlayCard, type PropPickCard, type SlateGame, type SlateResponse } from "@/lib/api";
 import { validDay, validLeague, dayParts, slateToday, type SlateDays, withQuery } from "@/lib/days";
 import { callsForDate } from "@/lib/atsDay";
+import { keepDogWeLiked, layingPointsWins, postedSpread } from "@/lib/gradeCalls";
+import { collapseAtsRows, collapseSlateGames, withoutSameGameSpreads } from "@/lib/sameGame";
 
 export default async function TodayPage({
   searchParams,
@@ -37,16 +40,18 @@ export default async function TodayPage({
     days = dayList;
     if (!slate || !board) error = "Some schedule or matchup information is temporarily unavailable.";
     data = slate;
-    calls = await callsForDate(board?.rows ?? [], selectedEarly, league);
+    calls = collapseAtsRows(await callsForDate(board?.rows ?? [], selectedEarly, league)).map((row) =>
+      layingPointsWins(keepDogWeLiked(postedSpread(row))),
+    );
     propCard = picks;
-    ticketCard = tickets;
+    ticketCard = tickets ? { ...tickets, tickets: withoutSameGameSpreads(tickets.tickets) } : null;
   } catch (e) {
     error = error || (e instanceof Error ? e.message : "API unavailable");
   }
   const today = days?.today ?? selectedEarly;
   const selected = dateParam || today;
   const next = days?.dates.find((d) => d > selected) ?? null;
-  const visible = [...(data?.games ?? [])].sort(byKick);
+  const visible = collapseSlateGames([...(data?.games ?? [])]).sort(byKick);
   const openCalls = calls.filter((row) => row.game_status !== "final");
   const settledCalls = calls.filter((row) => row.game_status === "final");
   const shownOpen = openCalls.slice(0, 8);
@@ -65,6 +70,7 @@ export default async function TodayPage({
         action={<LeagueToggle value={league} basePath="/schedule" date={selected} today={today} />}
       />
       {days ? <DayStrip today={today} dates={days.dates} selected={selected} basePath="/schedule" league={league} /> : null}
+      <PublicRecord league={league} />
 
       {error && (
         <div className="plate border-danger/40 bg-danger/10 p-4 text-sm text-paper">

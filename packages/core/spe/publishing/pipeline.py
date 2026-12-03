@@ -16,12 +16,24 @@ JOBS = {
     "production_spreads": 900,
     "production_free_college": 8 * 3600,
     "production_publish": 900,
-    "production_touchdowns": 900,
+    "production_touchdowns": 3600,
     "production_inputs": 2400,
     "production_weather": 10800,
     "production_nflverse": 8 * 3600,
-    "production_settlement": 2400,
+    "production_settlement_results": 2400,
+    "production_settlement_boxes": 2400,
+    "production_settlement_ledger": 2400,
+    "production_settlement_ats": 2400,
+    "production_settlement_shadow": 2400,
 }
+
+SETTLEMENT_STEPS = (
+    "production_settlement_results",
+    "production_settlement_boxes",
+    "production_settlement_ledger",
+    "production_settlement_ats",
+    "production_settlement_shadow",
+)
 
 
 @contextmanager
@@ -230,7 +242,7 @@ def refresh_touchdown_cards(db):
     from spe.ingest.shared_inputs import hydrate_inputs
     import time
     versions = hydrate_inputs(db)
-    deadline = time.monotonic() + 210
+    deadline = time.monotonic() + 640
     now = datetime.now(UTC)
     dates = sorted({kickoff_day(g.kickoff_utc) for g in games_for_slate(db, None, "all")
                     if now < as_utc(g.kickoff_utc) <= now + timedelta(hours=48)})
@@ -242,6 +254,9 @@ def refresh_touchdown_cards(db):
                        "simulation_unavailable": sum(((r.get('desk_analysis') or {}).get('simulation') or {}).get('status') == 'unavailable' for r in card.get('rows', [])),
                        "complete": card.get("refresh_complete", True)}
         db.commit()
+        db.expire_all()
+        from spe.ops.memory import release_processing_memory
+        release_processing_memory()
     return {"status": "degraded" if any(v["unavailable"] or v['simulation_unavailable'] or not v["complete"] for v in counts.values()) else "ok",
             "dates": counts, "input_versions": versions}
 
@@ -254,10 +269,12 @@ def refresh_saved_results(db):
     from spe.desk.day_results import apply_recorded_results
     from spe.ingest.espn_box import _fetch_summary
     now = datetime.now(UTC)
-    # Recent grades and pregame market context share the bounded scoreboard feed.
+    # Recent grades and pregame market context share the scoreboard feed.
+    # Older cards stay in the run until every finished name has a final box.
     from zoneinfo import ZoneInfo
+    from spe.models.player_td.desk_replay_results import dates_to_refresh
     today = now.astimezone(ZoneInfo("America/Chicago")).date()
-    dates = [(today-timedelta(days=n)).isoformat() for n in (2, 1, 0, -1, -2)]
+    dates = dates_to_refresh(db, today)
     results = []
     for day in dates:
         try:
@@ -272,32 +289,77 @@ def refresh_saved_results(db):
     return results
 
 
-def settlement(db):
-    from spe.ingest.espn_scoreboard import ingest_football_scoreboard
+def settlement_results(db):
+    rows = refresh_saved_results(db)
+    degraded = [row.get("date") for row in rows if row.get("status") == "degraded"]
+    return {"status": "degraded" if degraded else "ok", "days": len(rows), "degraded_days": degraded}
+
+
+def settlement_boxes(db):
     from spe.ingest.espn_box import ingest_final_box_scores
-    from spe.publishing.ledger import settle, record_frozen_desk_picks
+
+    boxes = [ingest_final_box_scores(db, league_id=league) for league in ("nfl", "fbs")]
+    db.commit()
+    degraded = any(row.get("status") == "degraded" for row in boxes)
+    return {"status": "degraded" if degraded else "ok", "leagues": [row.get("status") for row in boxes]}
+
+
+def settlement_ledger(db):
     from spe.publishing.boxes import ingest as ingest_published_boxes
+    from spe.publishing.ledger import record_frozen_desk_picks, settle
+
+    published = ingest_published_boxes(db)
+    record_frozen_desk_picks(db)
+    result = settle(db) or {}
+    if published.get("status") == "degraded":
+        result["status"] = "degraded"
+    return {"status": result.get("status") or "ok", "published": published.get("status")}
+
+
+def settlement_ats(db):
     from spe.shadow.ats import settle_ats_predictions
+
+    result = settle_ats_predictions(db) or {}
+    return {"status": result.get("status") or "ok"}
+
+
+def settlement_shadow(db):
     from spe.shadow.settle import settle_shadow_predictions
 
-    saved_results = refresh_saved_results(db)
-    scores = {"games": sum(r.get("scoreboard_games", 0) for r in saved_results), "scope": "past_two_and_next_two_slate_days"}
-    boxes = [ingest_final_box_scores(db, league_id=lg) for lg in ("nfl", "fbs")]
-    db.flush()
-    published_boxes = ingest_published_boxes(db)
-    record_frozen_desk_picks(db)
-    result = settle(db)
-    if published_boxes["status"] == "degraded" or any(r.get("status") == "degraded" for r in [*saved_results, *boxes]):
-        result["status"] = "degraded"
+    result = settle_shadow_predictions(db) or {}
+    return {"status": result.get("status") or "ok"}
+
+
+def settlement_operation(name):
+    """One grading stage. A fresh process can release the previous stage's memory."""
     return {
-        **result,
-        "scores": scores,
-        "boxes": boxes,
-        "published_boxes": published_boxes,
-        "saved_results": saved_results,
-        "ats": settle_ats_predictions(db),
-        "shadow": settle_shadow_predictions(db),
-    }
+        "production_settlement_results": settlement_results,
+        "production_settlement_boxes": settlement_boxes,
+        "production_settlement_ledger": settlement_ledger,
+        "production_settlement_ats": settlement_ats,
+        "production_settlement_shadow": settlement_shadow,
+    }[name]
+
+
+def _run_named_steps(names, operation, module):
+    """Run each stage on its own, and in production in its own process."""
+    from spe.config import settings
+
+    errors = []
+    for name in names:
+        try:
+            if settings.app_env in {"prod", "production"}:
+                import subprocess
+                import sys
+
+                subprocess.run([sys.executable, "-m", module, name], check=True)
+            else:
+                run_step(name, operation(name))
+        except Exception as exc:
+            errors.append(f"{name}: {type(exc).__name__}")
+    if errors:
+        raise RuntimeError("; ".join(errors))
+    return {"status": "ok", "steps": list(names)}
 
 
 def production_cycle(lane):
@@ -310,7 +372,7 @@ def production_cycle(lane):
         names = {
             "odds": ["production_pregame_availability", "production_odds", "production_spreads", "production_publish", "production_ats"],
             "inputs": ["production_inputs", "production_weather", "production_nflverse", "production_free_college"],
-            "settlement": ["production_settlement"],
+            "settlement": list(SETTLEMENT_STEPS),
             "touchdowns": ["production_touchdowns"],
         }[lane]
         # Holding the lane lock proves any previous running record lost its worker.
@@ -343,28 +405,12 @@ def production_cycle(lane):
                 raise RuntimeError("; ".join(errors))
             return {"status": "ok", "steps": results}
         if lane == "inputs":
-            from spe.config import settings
-            errors = []
-            for name in names:
-                try:
-                    if settings.app_env in {"prod", "production"}:
-                        # Keep the advisory lane lock in this lean parent. A fresh
-                        # child releases each provider's native parsing buffers and
-                        # imports before the next feed. The supervisor's process
-                        # group still owns and terminates every child on timeout.
-                        import subprocess
-                        import sys
-                        subprocess.run([sys.executable, "-m", "worker.input_step", name], check=True)
-                    else:
-                        run_step(name, input_operation(name))
-                except Exception as exc:
-                    errors.append(f"{name}: {type(exc).__name__}")
-            if errors:
-                raise RuntimeError("; ".join(errors))
-            return {"status": "ok"}
+            # Keep the advisory lane lock in this lean parent. A fresh child
+            # releases each provider's buffers before the next feed.
+            return _run_named_steps(names, input_operation, "worker.input_step")
         if lane == "touchdowns":
             return run_step("production_touchdowns", refresh_touchdown_cards)
-        return run_step("production_settlement", settlement)
+        return _run_named_steps(list(SETTLEMENT_STEPS), settlement_operation, "worker.settlement_step")
 
 
 def input_operation(name):
@@ -472,6 +518,17 @@ def health(db, now=None):
             "shared_inputs": artifact_health,
             "coverage": {"near_kickoff_games": len(near), "games_with_fresh_odds": len(near)-len(stale_games),
                          "games_missing_fresh_odds": stale_games, "games_missing_td_explanation": unexplained}}
+
+
+def settlement_status(db, now=None):
+    """Worst grading-stage status, so one stalled stage is still visible."""
+    states = [job_status(db, name, now) for name in SETTLEMENT_STEPS]
+    for bad in ("failed", "stalled", "stale", "not_started"):
+        if bad in states:
+            return bad
+    if "running" in states:
+        return "running"
+    return "ready"
 
 
 def job_status(db, name, now=None):

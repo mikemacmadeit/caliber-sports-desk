@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 import json
 import math
+from time import perf_counter
 
 from sqlalchemy import select
 
@@ -23,6 +24,7 @@ DAY_CARD_PREFIX = "atd-desk-card-v1:"
 MIN_SCORING_CHANCE = .40
 MAX_CHANCE_SACRIFICE = .10
 MOST_EXPENSIVE_PREFERRED_PRICE = -200
+DECISION_LANES = ('most_likely', 'value_candidate', 'recommended_bet', 'research_candidate', 'baseline_selected')
 
 
 def revised_policy_requested(date):
@@ -100,6 +102,16 @@ def day_card_key(date, league) -> str:
     return f"{DAY_CARD_PREFIX}{date}:{league or 'all'}"
 
 
+def _saved_analysis(row):
+    """Explain the frozen facts without accessing newer observations."""
+    analysis = row.get('desk_analysis') or {}
+    if not analysis.get('scouting_report'):
+        from spe.models.player_td.scouting_report import build_report
+        return {**analysis, 'scouting_report':build_report(row, frozen_inputs_only=True)}
+    from spe.models.player_td.scouting_report import selection_context
+    return {**analysis, 'scouting_report':selection_context(analysis['scouting_report'], row)}
+
+
 def saved_day_card(db, date, league="all", *, now=None):
     """The picks already chosen for this day. Grades update; the names do not."""
     getter = getattr(db, "get", None)
@@ -121,14 +133,17 @@ def _withhold_current_absences(db, card, now):
     from copy import deepcopy
     from spe.models.player_td.availability_status import resolved_reports
     upcoming = {r['game_id'] for r in card['rows'] if as_utc(r.get('kickoff_utc'))
-        and as_utc(r['kickoff_utc']) > now and r.get('game_status') not in ('in_progress','final')}
+        and as_utc(r['kickoff_utc']) > now}
     if not upcoming:
         return card
     reports = db.scalars(select(InjuryEvent).where(InjuryEvent.game_id.in_(upcoming),
         InjuryEvent.reported_at <= now, InjuryEvent.observed_at <= now,
         InjuryEvent.quality_status.notin_(('invalid','quarantined')))).all()
-    absent = {gid:{pid for pid,r in resolved_reports([r for r in reports if r.game_id==gid]).items()
-        if r['status'] in INACTIVE | {'doubtful'}} for gid in upcoming}
+    resolved = {gid:resolved_reports([r for r in reports if r.game_id==gid]) for gid in upcoming}
+    absent = {gid:{pid for pid,r in people.items() if r['status'] in INACTIVE | {'doubtful'}}
+              for gid,people in resolved.items()}
+    unresolved = {gid:{pid for pid,r in people.items() if r['status'] in {'questionable','uncertain','probable'}}
+                  for gid,people in resolved.items()}
     response = deepcopy(card)
     kept = []
     unavailable = {r['game_id']:r for r in response.get('unavailable_games',[])}
@@ -139,16 +154,68 @@ def _withhold_current_absences(db, card, now):
                 'reason':'Saved pick withheld after a reported absence; replacement update queued.'}
             continue
         decision = row.get('decision') or {}
+        research_blocked = unresolved.get(row['game_id'],set()) if decision.get('version') in {'scoring_case_v6','scoring_case_v7'} else set()
+        research = decision.get('research_candidate') or {}
+        if not decision.get('recommended_bet') and research.get('player_id') == row.get('player_id') and row.get('player_id') in research_blocked:
+            unavailable[row['game_id']] = {'game_id':row['game_id'],
+                'reason':'Saved research pick withheld after an unresolved injury designation; replacement update queued.'}
+            continue
         alternative = decision.get('value_candidate') or {}
-        if alternative.get('player_id') in blocked:
+        if alternative.get('player_id') in blocked | research_blocked:
             decision.update(value_candidate=None, alternative_status='availability_update_pending',
                 alternative_note='The saved alternative was reported unavailable; replacement update queued.')
+        for lane in ('most_likely', 'research_candidate', 'runner_up'):
+            if (decision.get(lane) or {}).get('player_id') in (blocked if lane == 'most_likely' else blocked | research_blocked):
+                decision[lane] = None
         if decision.get('alternatives'):
-            decision['alternatives'] = [r for r in decision['alternatives'] if r.get('player_id') not in blocked]
+            decision['alternatives'] = [r for r in decision['alternatives'] if r.get('player_id') not in blocked | research_blocked]
         kept.append(row)
     response['rows'] = kept
     response['unavailable_games'] = list(unavailable.values())
+    _current_recommendations(db, response, now, reports)
     return response
+
+
+def _current_recommendations(db, card, now, reports):
+    """Response-only actionability; original recommendation odds stay immutable."""
+    from spe.models.player_td.availability_status import resolved_reports
+    from spe.models.player_td.decision_quotes import fresh_offers
+    pending = [r for r in card['rows'] if (r.get('decision') or {}).get('version') in {'scoring_case_v6', 'scoring_case_v7'}
+               and (r.get('decision') or {}).get('recommended_bet') and as_utc(r.get('kickoff_utc'))
+               and as_utc(r['kickoff_utc']) > now]
+    if not pending:
+        return
+    game_ids = {r['game_id'] for r in pending}
+    ticks = db.execute(select(Outcome.game_id, Outcome.player_id, OddsTick).join(OddsTick, OddsTick.outcome_id == Outcome.outcome_id).where(
+        Outcome.game_id.in_(game_ids), Outcome.market_id == 'anytime_td', Outcome.side == 'yes',
+        OddsTick.is_live.is_(False), OddsTick.captured_at <= now, OddsTick.observed_at <= now,
+        OddsTick.captured_at >= now-timedelta(hours=2), OddsTick.quality_status.notin_(('invalid','quarantined')))).all()
+    offers = fresh_offers([((gid,pid),tick) for gid,pid,tick in ticks], now)
+    for row in pending:
+        choice = row['decision']['recommended_bet']
+        current = offers.get((row['game_id'], choice['player_id']))
+        reasons = []
+        if row.get('game_status') not in {'scheduled','preview','pregame'}:
+            reasons.append('This game is no longer available for a pregame recommendation.')
+        cutoff = as_utc((row.get('forecast') or {}).get('data_cutoff'))
+        if not cutoff or cutoff > now or now-cutoff > timedelta(hours=2):
+            reasons.append('The scoring estimate needs a refresh before using this price.')
+        report = resolved_reports([r for r in reports if r.game_id == row['game_id']]).get(choice['player_id'])
+        if not report or report['status'] not in {'active','available','healthy'}:
+            reasons.append('Current playing status is not confirmed.')
+        else:
+            if as_utc(report['reported_at']) < now-timedelta(hours=24):
+                reasons.append('The availability report needs refreshing.')
+        if current is None:
+            reasons.append('No current verified anytime-touchdown quote is available.')
+        elif (not isinstance(choice.get('stress_low'), (int,float)) or isinstance(choice['stress_low'], bool)
+              or not math.isfinite(choice['stress_low']) or not 0 <= choice['stress_low'] <= 1
+              or choice['stress_low'] <= american_to_implied(current.price_american)):
+            reasons.append('The current price no longer passes the saved conservative estimate.')
+        row['decision']['current_actionability'] = {'status':'unavailable' if reasons else 'available',
+            'checked_at':now.isoformat(), 'reasons':reasons,
+            'current_price':current.price_american if current else None,
+            'current_bookmaker':current.bookmaker_id if current else None}
 
 
 def _refresh_card_grades(db, card) -> None:
@@ -166,7 +233,7 @@ def _refresh_card_grades(db, card) -> None:
         if gid not in games:
             continue
         players = [row.get("player_id")] + [((row.get("decision") or {}).get(lane) or {}).get("player_id")
-                                            for lane in ("most_likely", "value_candidate")]
+                                            for lane in DECISION_LANES]
         pairs.update((gid, pid) for pid in players if pid)
     official, fallback = {}, {}
     pairs = list(pairs)
@@ -196,7 +263,7 @@ def _refresh_card_grades(db, card) -> None:
         )
         decision = row.get("decision") or {}
         results = {** (row.get("decision_results") or {})}
-        for lane in ("most_likely", "value_candidate"):
+        for lane in DECISION_LANES:
             entry = decision.get(lane) or {}
             if not entry.get("player_id"):
                 continue
@@ -242,7 +309,10 @@ def _lane_result(db, game, lane, entry, *, sources=None):
     result = grade(db, game, entry['player_id'], sources=sources)
     if game.status not in {'final', 'post', 'canceled', 'cancelled'} and result != 'void':
         result = 'pending'  # Live TD highlights are provisional, not settled wins.
-    qualified = bool(lane == 'value_candidate' and entry.get('price_supported'))
+    # A v6 recommendation can be the favorite or a different supported player.
+    # Legacy alternate records retain their original historical classification.
+    qualified = bool((lane == 'recommended_bet' and entry.get('bet_qualified') is True)
+        or (lane == 'value_candidate' and 'qualification_blockers' not in entry and entry.get('price_supported')))
     price = entry.get('american')
     profit = None
     if qualified and isinstance(price, (int, float)) and math.isfinite(price) and abs(price) >= 100 and result in ('scored', 'blank'):
@@ -252,15 +322,32 @@ def _lane_result(db, game, lane, entry, *, sources=None):
 
 def _decision_record(rows):
     result = {}
-    for lane in ('most_likely', 'value_candidate'):
-        recorded = [r['decision_results'][lane] for r in rows if r.get('retrospective') is False and lane in r.get('decision_results', {})]
+    ordered = sorted(rows, key=lambda r:(r.get('kickoff_utc') or '',r.get('game_id') or ''))
+    for lane in DECISION_LANES:
+        recorded = [{**r['decision_results'][lane], '_kickoff':r.get('kickoff_utc')}
+                    for r in ordered if r.get('retrospective') is False and lane in r.get('decision_results', {})]
+        if lane == 'recommended_bet':
+            recorded = [r for r in recorded if r.get('bet_qualified') is True]
+        settled = [r for r in recorded if r.get('bet_qualified') and r.get('hypothetical_unit_profit') is not None and r.get('result') in ('scored','blank')]
+        total = sum(r['hypothetical_unit_profit'] for r in settled)
+        balance = peak = drawdown = 0.
+        blocks = {}
+        for entry in settled:
+            blocks[entry['_kickoff']] = blocks.get(entry['_kickoff'], 0.) + entry['hypothetical_unit_profit']
+        for profit in blocks.values():
+            balance += profit
+            peak = max(peak, balance)
+            drawdown = max(drawdown, peak-balance)
         result[lane] = {'saved_pregame':len(recorded),
             'wins':sum(r['result']=='scored' for r in recorded),
             'losses':sum(r['result']=='blank' for r in recorded),
-            'pending':sum(r['result'] not in ('scored','blank') for r in recorded),
+            'pending':sum(r['result'] not in ('scored','blank','void') for r in recorded),
+            'void':sum(r['result']=='void' for r in recorded),
             'priced_bets':sum(bool(r.get('bet_qualified')) for r in recorded),
-            'hypothetical_unit_profit':sum(r['hypothetical_unit_profit'] for r in recorded if r.get('hypothetical_unit_profit') is not None)
-                if lane=='value_candidate' and any(r.get('hypothetical_unit_profit') is not None for r in recorded) else None}
+            'settled_bets':len(settled), 'total_staked':float(len(settled)),
+            'hypothetical_unit_profit':round(total,4) if settled else None,
+            'roi':total/len(settled) if settled else None,
+            'max_drawdown':round(drawdown,4) if settled else None}
     return result
 
 
@@ -349,6 +436,8 @@ def _team_expected_to_score(row, floor):
 
 
 def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoint=False, deadline=None, input_versions=None):
+    from spe.models.player_td.scoring_decision import VERSION as selection_version
+    started = perf_counter()
     now = as_utc(now) or datetime.now(UTC)
     revised = revised_policy_requested(date)
     start = datetime.fromisoformat(date).replace(tzinfo=ZONE)
@@ -380,6 +469,35 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
         try:
             with db.begin_nested():
                 lg = game.league_id
+                kick = as_utc(game.kickoff_utc)
+                if kick <= now:
+                    # Serving an issued pick must not depend on today's model or
+                    # replay override. Only its observed result may change.
+                    from copy import deepcopy
+                    frozen = prior_rows.get(game.game_id)
+                    saved_pass = False
+                    if frozen is None:
+                        for prefix in ('scorer-desk-v1:', 'guarded-desk-v1:'):
+                            issued = db.get(BoardSnapshot, prefix+game.game_id)
+                            if issued is not None and (issued.payload or {}).get('evaluated'):
+                                frozen = (issued.payload or {}).get('row')
+                                saved_pass = frozen is None
+                                break
+                    if frozen is not None:
+                        preserved = {'rows':[deepcopy(frozen)]}
+                        _refresh_card_grades(db, preserved)
+                        for issued_row in preserved['rows']:
+                            try:
+                                issued_row['desk_analysis'] = _saved_analysis(issued_row)
+                            except (KeyError, TypeError, ValueError):
+                                # Legacy explanation shapes cannot erase an issued
+                                # name, price, probability or result.
+                                issued_row['explanation_unavailable'] = True
+                        rows.extend(preserved['rows'])
+                        continue
+                    if saved_pass:
+                        unavailable.append({'game_id':game.game_id, 'reason':'No pick qualified in the original saved pregame evaluation.'})
+                        continue
                 if lg not in models:
                     models[lg] = load_replay_model(date, lg)
                 kick = as_utc(game.kickoff_utc)
@@ -417,7 +535,9 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                 saved = db.get(BoardSnapshot, cache_key)
                 reuse_recent = bool(checkpoint and saved and as_utc(saved.updated_at) > now-timedelta(minutes=15)
                     and (saved.payload or {}).get('model_artifact_sha256') == model['artifact_sha256']
-                    and (saved.payload or {}).get('input_versions') == input_versions)
+                    and (saved.payload or {}).get('input_versions') == input_versions
+                    and (not (prospective or str(model.get('decision_engine', '')).startswith('scoring_case_'))
+                         or (((saved.payload or {}).get('row') or {}).get('decision') or {}).get('version') == selection_version))
                 chosen = (saved.payload or {}).get("row") if saved and (kick <= now or cached_only or reuse_recent) else None
                 if cached_only and not (saved and (saved.payload or {}).get('evaluated')):
                     unavailable.append({'game_id':game.game_id, 'reason':'No saved pick for this model yet; update queued.'})
@@ -482,17 +602,12 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                     excluded = {p for p, s in status.items() if s in INACTIVE}
                     offers = {}
                     ticks = db.execute(select(Outcome.player_id, OddsTick).join(OddsTick, OddsTick.outcome_id == Outcome.outcome_id).where(
-                        Outcome.game_id == game.game_id, Outcome.market_id == "anytime_td", OddsTick.is_live.is_(False),
+                        Outcome.game_id == game.game_id, Outcome.market_id == "anytime_td", Outcome.side == 'yes', OddsTick.is_live.is_(False),
                         OddsTick.captured_at <= cutoff, OddsTick.observed_at <= cutoff,
                         OddsTick.captured_at >= cutoff - timedelta(days=7),
                         OddsTick.quality_status.notin_(("invalid", "quarantined"))).order_by(OddsTick.captured_at)).all()
-                    per_book = {}
-                    for pid, tick in ticks:
-                        if abs(tick.price_american) >= 100 and (not tick.source_at or as_utc(tick.source_at) <= cutoff):
-                            per_book[(pid, tick.bookmaker_id)] = tick
-                    for (pid, _), tick in per_book.items():
-                        if pid not in offers or american_to_implied(tick.price_american) < american_to_implied(offers[pid].price_american):
-                            offers[pid] = tick
+                    from spe.models.player_td.decision_quotes import fresh_offers
+                    offers = fresh_offers(ticks, cutoff)
                     candidates = []
                     personnel = None
                     if prospective and lg == 'nfl' and retrain and retrain.get('simulation', {}).get('weekly_context'):
@@ -560,6 +675,7 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                                 "player_name": player.name, "position": candidate['position'],
                                 "outcome_id": f"replay:{game.game_id}:{pid}", "market_id": "anytime_td", "side": "yes", "line": None,
                                 "team": teams[team_id].abbreviation, "opponent": teams[opponent_id].abbreviation,
+                                "team_id": team, "opponent_id": opponent,
                                 "home_abbr": teams[game.home_team_id].abbreviation, "away_abbr": teams[game.away_team_id].abbreviation,
                                 "kickoff_utc": kick.isoformat(), "book_price": quote.price_american if quote else None,
                                 "bookmaker": quote.bookmaker_id if quote else None,
@@ -567,7 +683,12 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                                 "price_source_at": as_utc(quote.source_at).isoformat() if quote and quote.source_at else None,
                                 "market_context": context, "team_implied_points": context.get("home_implied_points" if home else "away_implied_points"),
                                 "forecast": {"p_estimate": combined["probability"], "model_version": model["version"] + "-" + lg + "-" + model["artifact_sha256"][:10],
-                                    "research_only": True, "play_enabled": False, "prediction_as_of": now.isoformat(), "data_cutoff": cutoff.isoformat()},
+                                    "model_artifact_sha256": model['artifact_sha256'],
+                                    "model_gate_passed": bool(model.get('live_enabled') and model.get('validation',{}).get('promotion_gate_passed')),
+                                    "research_only": not bool(model.get('live_enabled') and model.get('validation',{}).get('promotion_gate_passed')),
+                                    "play_enabled": bool(model.get('live_enabled') and model.get('validation',{}).get('promotion_gate_passed')),
+                                    "simulation_gate_passed": False,
+                                    "prediction_as_of": now.isoformat(), "data_cutoff": cutoff.isoformat()},
                                 "desk_analysis": {"combination": combined, "combination_status": "active",
                                     "scouting_inputs": scouting_inputs, "vacated_workload": vacated_workload,
                                     "fitted_feature_names": fitted_fields,
@@ -591,7 +712,7 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                     if prospective and lg == 'nfl' and retrain and retrain.get('simulation'):
                         from spe.models.player_td.gameflow_stage import apply
                         candidates, simulation_run = apply(candidates, model, game, cutoff, retrain['simulation'])
-                    if prospective or revised:
+                    if revised and not prospective and not model.get('decision_engine', '').startswith('scoring_case_'):
                         from spe.models.player_td.selection_safety import assess
                         for candidate in candidates:
                             candidate['selection_safety']=assess(candidate,cutoff,bool(model.get('live_enabled')))
@@ -610,23 +731,40 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                         if chosen and challenger:
                             chosen = {**chosen, 'challenger_comparison':challenger}
                     from spe.models.player_td.pregame_candidates import save_candidates
-                    save_candidates(db, game, candidates, chosen, now, model['artifact_sha256'], challenger,
-                                    simulation=simulation_run)
+                    captured_at = max(now + timedelta(seconds=perf_counter()-started),
+                                      as_utc((simulation_run or {}).get('completed_at')) or now)
+                    if prospective and captured_at >= kick:
+                        # Work finishing after kickoff cannot become a pregame
+                        # recommendation merely because the request began earlier.
+                        previous = ((saved.payload or {}).get('row') if saved else None) or prior_rows.get(game.game_id)
+                        if previous:
+                            rows.append(previous)
+                        else:
+                            unavailable.append({'game_id':game.game_id, 'reason':'Research completed after kickoff; no pregame decision was issued.'})
+                        continue
+                    for candidate in candidates:
+                        candidate['forecast']['prediction_as_of'] = captured_at.isoformat()
+                        candidate['generated_at'] = captured_at.isoformat()
+                    if chosen:
+                        chosen['forecast']['prediction_as_of'] = captured_at.isoformat()
+                        chosen['generated_at'] = captured_at.isoformat()
+                    save_candidates(db, game, candidates, chosen, captured_at, model['artifact_sha256'], challenger,
+                                    simulation=simulation_run, simulation_config=(retrain or {}).get('simulation'))
                     from spe.models.player_td.selection_safety import POLICY_VERSION
                     payload = {"row": chosen, "evaluated": True, "selection_version": SELECTION_VERSION,
                                "input_versions": input_versions,
                                "model_version": model['version'], "model_artifact_sha256": model['artifact_sha256'],
                                "selection_blockers": sorted({b for c in candidates for b in (c.get('selection_safety') or {}).get('blockers',[])}),
-                               "game_id": game.game_id, "kickoff_utc": kick.isoformat(), "generated_at": now.isoformat()}
+                               "game_id": game.game_id, "kickoff_utc": kick.isoformat(), "generated_at": captured_at.isoformat()}
                     if prospective or revised:
                         payload['selection_version']=POLICY_VERSION
                     if revised:
                         payload['selection_version']=(chosen or {}).get('selection_version','highest_chance_scorer_v2')
                     if saved is None:
-                        saved = BoardSnapshot(key=cache_key, payload=payload, updated_at=now)
+                        saved = BoardSnapshot(key=cache_key, payload=payload, updated_at=captured_at)
                         db.add(saved)
                     else:
-                        saved.payload, saved.updated_at = payload, now
+                        saved.payload, saved.updated_at = payload, captured_at
                 if not chosen:
                     reason = "Pass: requires a priced scorer at 40%+, usable spread and total, team implied points of 21+, and sufficient role history."
                     if prospective or revised:
@@ -637,15 +775,7 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                     continue
                 result = grade(db, game, chosen["player_id"])
                 from spe.models.player_td.scorer_readiness import readiness
-                analysis = chosen.get('desk_analysis') or {}
-                if not analysis.get('scouting_report'):
-                    from spe.models.player_td.scouting_report import build_report
-                    # Response-only explanation. Never alter a started game's snapshot
-                    # or query later observations to fill gaps in its saved prediction.
-                    analysis = {**analysis, 'scouting_report': build_report(chosen, frozen_inputs_only=True)}
-                else:
-                    from spe.models.player_td.scouting_report import selection_context
-                    analysis = {**analysis, 'scouting_report': selection_context(analysis['scouting_report'], chosen)}
+                analysis = _saved_analysis(chosen)
                 if 'market_total_active' not in analysis:
                     version = chosen.get('forecast',{}).get('model_version','')
                     # These saved FBS artifacts were fitted before historical totals existed.
@@ -653,7 +783,7 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                         analysis = {**analysis, 'market_total_active':False}
                 decision_results = {}
                 if chosen.get('decision'):
-                    for lane in ('most_likely', 'value_candidate'):
+                    for lane in DECISION_LANES:
                         entry = chosen['decision'].get(lane)
                         # Every named alternative is a scorer pick; only qualified prices enter returns.
                         if entry and entry.get('player_id'):

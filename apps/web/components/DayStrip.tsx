@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { dayParts, dayWindow, withQuery } from "@/lib/days";
 
 export function DayStrip({
@@ -18,42 +21,55 @@ export function DayStrip({
   extra?: Record<string, string | undefined>;
   explicitDates?: boolean;
 }) {
+  const scroller = useRef<HTMLDivElement>(null);
   const days = dayWindow(today, dates, selected);
   const has = new Set(dates);
 
+  useEffect(() => {
+    const bar = scroller.current;
+    const chip = bar?.querySelector<HTMLElement>(`[data-day="${selected}"]`);
+    if (!bar || !chip) return;
+    const left = chip.offsetLeft - (bar.clientWidth - chip.clientWidth) / 2;
+    bar.scrollLeft = Math.max(0, left);
+  }, [selected, days.join("|")]);
+
   return (
-    <div className="flex gap-2 overflow-x-auto pb-1">
-      {days.map((iso) => {
-        const { weekday, day } = dayParts(iso);
-        const active = iso === selected;
-        const href = withQuery(basePath, {
-          league,
-          date: iso === today && !explicitDates ? undefined : iso,
-          ...extra,
-        });
-        return (
-          <Link
-            key={iso}
-            href={href}
-            className={`min-w-[4.75rem] shrink-0 border px-3 py-2 ${
-              active ? "border-gold bg-gold text-ink-950" : "border-white/10 bg-ink-950 text-paper hover:border-white/30"
-            }`}
-          >
-            <span className={`block font-mono text-[10px] uppercase tracking-[0.16em] ${active ? "text-ink-950/70" : "text-mute"}`}>
-              {iso === today ? "Today" : weekday}
-            </span>
-            <span className="mt-1 flex items-center justify-between gap-3 font-display text-3xl uppercase leading-none">
-              {day}
-              {has.has(iso) ? (
-                <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-ink-950" : "bg-gold"}`} />
-              ) : (
-                <span className="h-1.5 w-1.5" />
-              )}
-            </span>
-          </Link>
-        );
-      })}
-    </div>
+    <nav aria-label="Days" className="min-w-0">
+      <div ref={scroller} className="flex gap-2 overflow-x-auto pb-1">
+        {days.map((iso) => {
+          const { weekday, day } = dayParts(iso);
+          const active = iso === selected;
+          const href = withQuery(basePath, {
+            league,
+            date: iso === today && !explicitDates ? undefined : iso,
+            ...extra,
+          });
+          return (
+            <Link
+              key={iso}
+              href={href}
+              data-day={iso}
+              aria-current={active ? "date" : undefined}
+              className={`min-w-[4.75rem] shrink-0 border px-3 py-2 ${
+                active ? "border-gold bg-gold text-ink-950" : "border-white/10 bg-ink-950 text-paper hover:border-white/30"
+              }`}
+            >
+              <span className={`block font-mono text-[10px] uppercase tracking-[0.16em] ${active ? "text-ink-950/70" : "text-mute"}`}>
+                {iso === today ? "Today" : weekday}
+              </span>
+              <span className="mt-1 flex items-center justify-between gap-3 font-display text-3xl uppercase leading-none">
+                {day}
+                {has.has(iso) ? (
+                  <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-ink-950" : "bg-gold"}`} />
+                ) : (
+                  <span className="h-1.5 w-1.5" />
+                )}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </nav>
   );
 }
 

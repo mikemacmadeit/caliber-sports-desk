@@ -114,6 +114,11 @@ def test_postgres_published_corrections(pgdb):
     test_stat_correction_is_auditable_and_consistent_across_record_views(pgdb)
 
 
+def test_postgres_old_results_reconciliation(pgdb, monkeypatch):
+    from test_production_completion import test_old_results_are_refetched_in_bounded_rotation
+    test_old_results_are_refetched_in_bounded_rotation(pgdb, monkeypatch)
+
+
 def test_postgres_single_use_recovery_is_atomic(pgdb):
     from concurrent.futures import ThreadPoolExecutor
     from spe.accounts.auth import AuthError, begin_password_reset, finish_password_reset, register_user

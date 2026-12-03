@@ -27,6 +27,38 @@ function authModule(fetch) {
   }, { fetch, Headers, process: { env: {} } });
 }
 
+test('origin checks accept the real authority and reject foreign or spoofed forwarded hosts', () => {
+  const {allowedOrigin} = moduleAt('lib/requestOrigin.ts', {}, {URL});
+  const request = {headers: new Headers({host:'127.0.0.1:3119', origin:'http://127.0.0.1:3119'}),
+    nextUrl:{protocol:'http:',origin:'http://localhost:3119'}};
+  assert.equal(allowedOrigin(request), true);
+  request.headers.set('origin','https://attacker.example');
+  request.headers.set('x-forwarded-host','attacker.example');
+  assert.equal(allowedOrigin(request), false);
+  request.headers.set('origin','null');
+  assert.equal(allowedOrigin(request), false);
+});
+
+test('public record totals expire and refreshes coalesce without leaking league values', async () => {
+  let now = 1000, calls = 0, pending;
+  // Exercise internal cache via a separately compiled export; production API remains private.
+  const source = fs.readFileSync(path.join(root, 'components/PublicRecord.tsx'), 'utf8');
+  const output = ts.transpileModule(source + '\nexport {loadYear, cachedYear};', {
+    compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022},
+  }).outputText;
+  const ctx = {exports:{}, Date:class extends Date {static now(){return now;}},
+    require:name => name==='next/link'?{default:()=>null}:name==='@/lib/authClient'?{}:name==='@/lib/browserApi'?
+      {browserGet:()=>{calls++;return new Promise(resolve=>{pending=resolve;});}}:require(name)};
+  vm.runInNewContext(output,ctx);
+  const first=ctx.exports.loadYear('nfl',2026), second=ctx.exports.loadYear('nfl',2026);
+  assert.equal(calls,1);
+  pending({year:'2026',win:3}); await Promise.all([first,second]);
+  assert.equal(ctx.exports.cachedYear('2026:nfl').win,3);
+  assert.equal(ctx.exports.cachedYear('2026:fbs'),null);
+  now+=30001;
+  assert.equal(ctx.exports.cachedYear('2026:nfl'),null);
+});
+
 test('account service outages return a retryable error without exposing network details', async () => {
   const auth = authModule(async () => { throw Error('private host or credential'); });
   const response = await auth.apiAuth('/v1/billing/checkout', { method: 'POST' });
@@ -100,6 +132,7 @@ test('ATS page reports a failed request and keeps its real filter values', async
     '@/components/DayStrip': { DayStrip: () => null },
     '@/components/LeagueToggle': { LeagueToggle: () => null },
     '@/components/PageHeader': { PageHeader: () => null },
+    '@/components/PublicRecord': { PublicRecord: () => null },
     '@/lib/days': days,
     '@/lib/atsDay': { callsForDate: async rows => rows },
     '@/lib/api': { apiGet: async path => { requests.push(path); throw Error('offline'); } },
@@ -131,12 +164,78 @@ test('customer pages do not import server-independent grading or bundled pick ov
       if (entry.isDirectory()) scan(file);
       else if (/\.tsx?$/.test(file)) {
         const source = fs.readFileSync(file, 'utf8');
-        assert.doesNotMatch(source, /from ["']@\/lib\/(?:shortCatch|gradeProps|gradeCalls|ats\/board\.json|savedBoard|diskJson|atdAlternate)["']/, file);
+        assert.doesNotMatch(source, /from ["']@\/lib\/(?:shortCatch|gradeProps|gradeCalls|ats\/board\.json|savedBoard|diskJson|atdAlternate|savedLedger)["']/, file);
       }
     }
   }
   scan(path.join(root, 'app'));
   scan(path.join(root, 'components'));
+});
+
+test('verified record helpers never merge archive outcomes or include archive returns', () => {
+  const saved = moduleAt('lib/savedLedger.ts');
+  const verified = {record_status:'saved_pregame',rows:[{market_id:'anytime_td',sentence:'A anytime touchdown',result:'pending',units:null}]};
+  const archive = {record_status:'archived_unverified',rows:[{market_id:'anytime_td',sentence:'A anytime touchdown',result:'win',units:12}]};
+  assert.equal(saved.withSavedPlays(verified,'2026-11-27','all'),verified);
+  assert.equal(saved.withSavedPlays(null,'2026-11-27','all'),null);
+  const boardSpread={game_id:'later',ats_pick_label:'A +3',ats_pick_result:'correct',book_price:120};
+  const boardProp={game_id:'later',market_id:'receptions',pick:'A over 4.5',result:'win',book_price:120};
+  assert.equal(saved.withBoardPlays(verified,[boardSpread],[boardProp]),verified);
+  assert.equal(saved.withBoardPlays(null,[boardSpread],[boardProp]),null);
+  assert.equal(saved.unitsForCard(archive),null);
+  const year=saved.yearFromCards('2026',[verified,archive,{rows:archive.rows}]);
+  assert.equal(year.win,0); assert.equal(year.units,0); assert.equal(year.pending,1); assert.equal(year.days,1);
+});
+
+test('track record uses authoritative API totals with no annual archive reconstruction', async () => {
+  const days=moduleAt('lib/days.ts'); let shown; const requested=[];
+  const card={record_status:'archived_unverified',rows:[{sentence:'Historic win',result:'win',units:null}],dates:['2026-11-26','2026-11-25']};
+  const year={year:'2026',days:1,win:0,loss:1,push:0,pending:0,units:-1,priced:1,markets:[]};
+  const calendar={units:{'2026-11-26':-1}};
+  const page=moduleAt('app/track-record/page.tsx',{
+    'next/link':{default:({children})=>React.createElement('span',{},children)},
+    '@/components/PageHeader':{PageHeader:()=>null},
+    '@/components/LedgerRecord':{LedgerRecord:props=>{shown=props;return null;}},
+    '@/lib/days':{...days,slateToday:()=> '2026-11-28'},
+    '@/lib/api':{apiGet:async (url,timeout)=>{requested.push([url,timeout]);return url.includes('/day?')?card:url.includes('/year?')?year:calendar;}},
+  }).default;
+  renderToStaticMarkup(await page({searchParams:Promise.resolve({date:'2026-11-27'})}));
+  assert.equal(requested.length,3);
+  assert.ok(requested.every(([,timeout])=>timeout===20000));
+  assert.equal(shown.card,card); assert.equal(shown.year,year); assert.equal(shown.units,calendar.units);
+});
+
+test('current-day record still loads the API and partial failures never manufacture grades or totals', async () => {
+  const days=moduleAt('lib/days.ts'); let shown; const requested=[];
+  const card={record_status:'saved_pregame',rows:[{sentence:'Saved pending pick',result:'pending',units:null}],dates:['2026-11-27']};
+  const page=moduleAt('app/track-record/page.tsx',{
+    'next/link':{default:({children})=>React.createElement('span',{},children)},
+    '@/components/PageHeader':{PageHeader:()=>null},
+    '@/components/LedgerRecord':{LedgerRecord:props=>{shown=props;return null;}},
+    '@/lib/days':{...days,slateToday:()=> '2026-11-28'},
+    '@/lib/api':{apiGet:async url=>{requested.push(url);if(url.includes('/day?'))return card;throw new Error('temporary outage');}},
+  }).default;
+  const html=renderToStaticMarkup(await page({searchParams:Promise.resolve({date:'2026-11-28',league:'fbs'})}));
+  assert.equal(requested.length,3);
+  assert.ok(requested.some(url=>url.includes('/day?date=2026-11-28&league=fbs')));
+  assert.equal(shown.card,card); assert.equal(shown.year,null);
+  assert.equal(Object.keys(shown.units).length,0);
+  assert.ok(html.includes('Some records are temporarily unavailable'));
+  assert.equal(shown.card.rows[0].result,'pending');
+});
+
+test('historical archive display strips any bundled units and identifies unverified provenance', () => {
+  let displayed;
+  const {LedgerRecord}=moduleAt('components/LedgerRecord.tsx',{
+    '@/components/LedgerCalendar':{LedgerCalendar:()=>null},
+    '@/components/LockedCall':{LockedCall:()=>null},
+    '@/components/LedgerDay':{LedgerDay:props=>{displayed=props;return null;}},
+  });
+  const html=renderToStaticMarkup(React.createElement(LedgerRecord,{month:'2026-11',selected:'2026-11-27',league:'all',title:'Historic day',units:{},year:null,
+    card:{record_status:'archived_unverified',rows:[{result:'win',units:12}]}}));
+  assert.ok(html.includes('excluded from the verified record and returns'));
+  assert.equal(displayed.rows[0].units,null);
+  assert.ok(displayed.title.includes('Unverified archive'));
 });
 
 test('ATS day preserves frozen winning selection and never fills an empty API response', async () => {

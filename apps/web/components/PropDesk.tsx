@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { GradedScore } from "@/components/GradedScore";
 import { TeamMark } from "@/components/TeamMark";
 import { american, marketLabel, pct } from "@/lib/format";
+import { gradedStake } from "@/lib/stake";
 import { presentTeam, type TeamMarkInfo } from "@/lib/teams";
 
 export type PropDeskCall = {
@@ -40,13 +42,17 @@ export function deskRecord(calls: PropDeskCall[]) {
 }
 
 export function DeskRecord({ calls }: { calls: PropDeskCall[] }) {
-  const { wins, losses, pushes, voids, pending, rate } = deskRecord(calls);
+  const { wins, losses, pushes, voids, pending } = deskRecord(calls);
+  const stake = gradedStake(calls.map((call) => ({ result: call.result, price: call.book_price })));
   const held = [pushes ? `${pushes} pushes` : "", voids ? `${voids} didn't play` : ""].filter(Boolean).join(" · ");
   return (
-    <div className="grid gap-3 sm:grid-cols-3" aria-label="Desk pick record">
-      <RecordStat label="Wins" value={String(wins)} tone="text-green-300" hint={rate ? `${rate} of graded` : "None graded yet"} />
-      <RecordStat label="Losses" value={String(losses)} tone="text-red-300" hint={held || "Wrong once the stat is in"} />
-      <RecordStat label="Record" value={`${wins}–${losses}`} hint={pending ? `${pending} still pending` : "Every call graded"} />
+    <div className="space-y-3" aria-label="Desk pick record">
+      <GradedScore wins={stake.wins} losses={stake.losses} units={stake.units} />
+      <div className="grid gap-3 sm:grid-cols-3">
+        <RecordStat label="Wins" value={String(wins)} tone="text-green-300" hint="Once the stat is in" />
+        <RecordStat label="Losses" value={String(losses)} tone="text-red-300" hint={held || "Wrong once the stat is in"} />
+        <RecordStat label="Record" value={`${wins}–${losses}`} hint={pending ? `${pending} still pending` : "Every call graded"} />
+      </div>
     </div>
   );
 }

@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { GradedScore } from "@/components/GradedScore";
 import { american, kickoffParts, marketLabel, pct } from "@/lib/format";
+import { gradedStake } from "@/lib/stake";
 
 export type QualifiedSpread = {
   game_id: string;
@@ -13,6 +15,7 @@ export type QualifiedSpread = {
   ats_pick_label?: string | null;
   ats_pick_result?: "correct" | "miss" | "push" | string | null;
   edge_points?: number | null;
+  book_price?: number | null;
 };
 
 export type QualifiedPrice = {
@@ -50,9 +53,14 @@ export function QualifiedBoard({
   const parts = [`${wins} wins`, `${losses} losses`, `${pending} pending`];
   if (pushes) parts.push(`${pushes} pushes`);
   if (voids) parts.push(`${voids} didn't play`);
+  const stake = gradedStake([
+    ...spreads.map((row) => ({ result: row.ats_pick_result, price: row.book_price })),
+    ...prices.map((row) => ({ result: row.result, price: row.book_price })),
+  ]);
 
   return (
     <div className="space-y-8">
+      <GradedScore wins={stake.wins} losses={stake.losses} units={stake.units} />
       <p className="text-sm text-mute">Today · {parts.join(" · ")}</p>
       {spreads.length > 0 ? (
         <section className="space-y-3">

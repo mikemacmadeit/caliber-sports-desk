@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pandas as pd
+import pytest
 
 from spe.adapters.cfbd import CfbdAdapter
+from spe.config import settings
 from spe.db.models import Game, League, Player, PlayerGameStat, Roster, Season, Sport, Team, Venue
 from spe.identity.roster import EligiblePlayer, eligible_players_for_game
 from spe.ingest.cfbd_portal import ingest_cfbd_portal
@@ -16,13 +18,18 @@ from spe.models.player_td.score import _player_priors_from_hist
 from spe.ops.availability import availability_for_player
 
 
-def test_near_kickoff_price_window_is_a_few_minutes():
+@pytest.mark.parametrize('near_minutes', [12, 30])
+def test_near_kickoff_price_window_uses_configuration(monkeypatch, near_minutes):
+    monkeypatch.setattr(settings, 'odds_near_fresh_minutes', near_minutes)
+    monkeypatch.setattr(settings, 'max_price_age_minutes', 45)
     now = datetime(2026, 11, 7, 18, 0, tzinfo=UTC)
     near = max_fresh_minutes(now + timedelta(hours=1), now)
     far = max_fresh_minutes(now + timedelta(hours=30), now)
-    assert near == 12
+    assert near == near_minutes
     assert far == 45
     assert near < far
+    assert max_fresh_minutes(now + timedelta(hours=2), now) == near_minutes
+    assert max_fresh_minutes(now + timedelta(hours=2, seconds=1), now) == 45
 
 
 def test_inactive_window_ignores_a_midweek_report_until_the_list_arrives():

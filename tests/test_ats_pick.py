@@ -764,6 +764,59 @@ def test_a_short_dog_lays_the_points_with_the_favorite():
     assert packers["ats_pick_result"] == "miss"
 
 
+def test_a_minus_spread_is_the_same_team_on_the_moneyline():
+    jets = attach_spread_pick(
+        {
+            "game_status": "final",
+            "home_score": 12,
+            "away_score": 23,
+            "home_team": "Miami Dolphins",
+            "away_team": "New York Jets",
+            "home_handicap": 6.5,
+            "favored_side": "home",
+            "pick_team": "Miami Dolphins",
+            "pick_label": "Miami Dolphins to win",
+            "pick_market": "straight_up",
+            "ats_side": "away",
+            "ats_team": "New York Jets",
+            "ats_line": -6.5,
+            "ats_pick_label": "New York Jets -6.5",
+            "ats_basis": "number",
+            "ats_locked": True,
+            "projection_withheld": False,
+        }
+    )
+    assert jets["pick_label"] == "New York Jets to win"
+    assert jets["pick_result"] == "correct"
+    assert jets["ats_pick_label"] == "New York Jets -6.5"
+
+    seahawks = attach_spread_pick(
+        {
+            "game_status": "final",
+            "home_score": 20,
+            "away_score": 17,
+            "home_team": "San Francisco 49ers",
+            "away_team": "Seattle Seahawks",
+            "home_handicap": 1.0,
+            "favored_side": "home",
+            "pick_team": "San Francisco 49ers",
+            "pick_label": "San Francisco 49ers to win",
+            "pick_market": "straight_up",
+            "ats_side": "away",
+            "ats_team": "Seattle Seahawks",
+            "ats_line": -1.0,
+            "ats_pick_label": "Seattle Seahawks -1",
+            "ats_basis": "short_number",
+            "ats_locked": True,
+            "projection_withheld": False,
+        }
+    )
+    assert seahawks["favored_side"] == "home"
+    assert seahawks["pick_label"] == "San Francisco 49ers to win"
+    assert seahawks["ats_pick_label"] == "San Francisco 49ers +1"
+    assert seahawks["ats_pick_result"] == "correct"
+
+
 def test_straight_up_pick_uses_the_winner():
     assert (
         grade_displayed_pick(

@@ -190,9 +190,68 @@ def test_replay_source_refresh_grades_saved_alternative_independently(db, monkey
     box = {"header":{"competitions":[{"status":{"type":{"completed":True}}}]},
         "boxscore":{"players":[{"statistics":[{"name":"receiving", "labels":["TD"], "athletes":athletes}]}]}}
     report = results.refresh_results(db, "2026-11-15", fetch=lambda *a:[event], summary=lambda *a:box)
-    assert report["graded_players"] == (2 if alternative_present else 1)
-    assert report["missing_boxes"] == ([] if alternative_present else ["g:alt"])
+    assert report["graded_players"] == 2
+    assert report["missing_boxes"] == []
     assert grade(db, game, "p") == "blank"
-    assert grade(db, game, "alt") == ("scored" if alternative_present else "awaiting_box")
+    assert grade(db, game, "alt") == ("scored" if alternative_present else "blank")
     assert db.get(PublishedStat, "g|comparison|anytime_td") is None
     assert saved.payload["row"] == original
+
+
+def test_a_scoring_play_keeps_an_unmatched_name_open(db, monkeypatch):
+    from spe.db.models import BoardSnapshot
+    import spe.models.player_td.desk_replay_results as results
+    game = seed(db)
+    game.kickoff_utc = NOW - timedelta(hours=5)
+    game.status = "final"
+    db.add(Player(player_id="p", name="Main Runner", position_group="WR", position="WR"))
+    row = {"game_id":"g", "player_id":"p", "player_name":"Main Runner", "league_id":"nfl",
+        "kickoff_utc":game.kickoff_utc.isoformat(), "decision":{
+            "value_candidate":{"player_id":"alt", "name":"Alternative Receiver"}}}
+    db.add(BoardSnapshot(key="scorer-desk-v1:g", updated_at=NOW, payload={"row":row}))
+    db.flush()
+    monkeypatch.setattr(results, "upsert_scoreboard_events", lambda *a: None)
+    monkeypatch.setattr("spe.ingest.espn_box._espn_event_id", lambda *a: "123")
+    event = {"id":"123", "status":{"type":{"completed":True}}}
+    box = {"scoringPlays":[{"text":"Alternative Receiver 8 Yd pass from Main Runner"}],
+        "header":{"competitions":[{"status":{"type":{"completed":True}}}]},
+        "boxscore":{"players":[{"statistics":[{"name":"receiving", "labels":["TD"], "athletes":[
+            {"athlete":{"id":"p", "displayName":"Main Runner"}, "stats":["0"]}]}]}]}}
+    report = results.refresh_results(db, "2026-11-15", fetch=lambda *a:[event], summary=lambda *a:box)
+    assert "g:alt" in report["missing_boxes"]
+    assert db.get(PublishedStat, "g|alt|anytime_td") is None
+
+
+def test_a_saved_day_card_is_graded_with_the_final_box(db, monkeypatch):
+    from spe.db.models import BoardSnapshot
+    from spe.models.player_td.desk_replay import day_card_key
+    import spe.models.player_td.desk_replay_results as results
+    game = seed(db)
+    game.kickoff_utc = NOW - timedelta(hours=5)
+    game.status = "final"
+    db.add(BoardSnapshot(key=day_card_key("2026-11-15", "all"), updated_at=NOW, payload={"rows":[{
+        "game_id":"g", "player_id":"p", "player_name":"Day Card Runner", "league_id":"nfl",
+        "retrospective":False, "kickoff_utc":game.kickoff_utc.isoformat()}]}))
+    db.flush()
+    monkeypatch.setattr(results, "upsert_scoreboard_events", lambda *a: None)
+    monkeypatch.setattr("spe.ingest.espn_box._espn_event_id", lambda *a: "123")
+    event = {"id":"123", "status":{"type":{"completed":True}}}
+    box = {"header":{"competitions":[{"status":{"type":{"completed":True}}}]},
+        "boxscore":{"players":[{"statistics":[{"name":"rushing", "labels":["TD"], "athletes":[
+            {"athlete":{"id":"other", "displayName":"Someone Else"}, "stats":["1"]}]}]}]}}
+    report = results.refresh_results(db, "2026-11-15", fetch=lambda *a:[event], summary=lambda *a:box)
+    assert report["graded_players"] == 1
+    assert grade(db, game, "p") == "blank"
+
+
+def test_an_older_open_card_stays_on_the_refresh_list(db):
+    from datetime import date
+    from spe.db.models import BoardSnapshot
+    from spe.models.player_td.desk_replay import day_card_key
+    from spe.models.player_td.desk_replay_results import dates_to_refresh
+    db.add(BoardSnapshot(key=day_card_key("2026-11-01", "all"), updated_at=NOW, payload={"rows":[{
+        "game_id":"old", "player_id":"p", "player_name":"Old Runner", "retrospective":False}]}))
+    db.flush()
+    dates = dates_to_refresh(db, date(2026, 11, 15))
+    assert "2026-11-01" in dates
+    assert "2026-11-13" in dates and "2026-11-17" in dates

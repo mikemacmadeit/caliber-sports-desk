@@ -1,11 +1,17 @@
 import { DayStrip, EmptyDay } from "@/components/DayStrip";
 import { LockedCall } from "@/components/LockedCall";
+import { PublicRecord } from "@/components/PublicRecord";
 import { LeagueToggle } from "@/components/LeagueToggle";
 import { PageHeader } from "@/components/PageHeader";
 import { ParlayBoard } from "@/components/ParlayBoard";
-import { apiGet, type ParlayCard } from "@/lib/api";
+import { apiGet, type ParlayCard, type PropRow, type SlateResponse } from "@/lib/api";
+import type { AtsRow } from "@/components/AtsBoard";
+import type { QualifiedPrice, QualifiedSpread } from "@/components/QualifiedBoard";
+import type { PropDeskCall } from "@/components/PropDesk";
 import { validDay, validLeague, dayParts, slateToday, type SlateDays, withQuery } from "@/lib/days";
+import { gameParlays } from "@/lib/gameParlays";
 import { kickoffParts, pct } from "@/lib/format";
+import { collapseSlateGames, withoutSameGameSpreads } from "@/lib/sameGame";
 
 export const metadata = {
   title: "Parlays — Caliber",
@@ -29,8 +35,28 @@ export default async function ParlaysPage({
   const selected = dateParam || today;
   const next = days.data?.dates.find((d) => d > selected) ?? null;
   const card = selected === selectedGuess ? guessed : await load<ParlayCard>(`/v1/parlays/card?league=${league}&date=${selected}`, 8000);
+  const [desk, ats, called, bets, slate] = await Promise.all([
+    load<{ calls?: PropDeskCall[]; locked?: boolean }>(`/v1/props/desk?league=${league}&date=${selected}`, 8000),
+    load<{ rows?: AtsRow[]; locked?: boolean }>(`/v1/ats?league=${league}&sort=kickoff&date=${selected}`, 8000),
+    load<{ rows?: PropRow[]; locked?: boolean }>(`/v1/anytime-td/replay?league=${league}&date=${selected}&detail=card`, 8000),
+    load<{ spreads?: QualifiedSpread[]; prices?: QualifiedPrice[]; locked?: boolean }>(`/v1/best-bets?league=${league}&date=${selected}`, 8000),
+    load<SlateResponse>(`/v1/slate?league=${league}&date=${selected}`, 8000),
+  ]);
+  const gamesOnSlate = slate.data
+    ? collapseSlateGames(slate.data.games ?? []).length
+    : (card.data?.games_on_slate ?? 0);
   const when = selected === today ? `Today · ${dayParts(selected).monthDay}` : `${dayParts(selected).weekday} · ${dayParts(selected).monthDay}`;
-  const tickets = card.data?.tickets ?? [];
+  const sameGame = gameParlays({
+    spreads: ats.data?.locked ? [] : ats.data?.rows,
+    props: desk.data?.locked ? [] : desk.data?.calls,
+    prices: bets.data?.locked ? [] : bets.data?.prices,
+    scorers: called.data?.locked ? [] : called.data?.rows,
+  });
+  const seen = new Set((card.data?.tickets ?? []).map((ticket) => ticket.id));
+  const tickets = withoutSameGameSpreads([
+    ...sameGame.filter((ticket) => !seen.has(ticket.id)),
+    ...(card.data?.tickets ?? []),
+  ]);
   const lead = tickets[0];
 
   return (
@@ -38,7 +64,7 @@ export default async function ParlaysPage({
       <PageHeader
         kicker={when}
         title="Parlay card"
-        lede="Each ticket takes the best price in the game. The short spread ticket is the highest cover chances. A chance far from the price stays off."
+        lede="A ticket can pair legs from different games, or mix a side, a scorer, and a prop from one game. A chance far from the price stays off."
         action={<LeagueToggle value={league} basePath="/parlays" date={selected} today={today} />}
       />
 
@@ -50,7 +76,7 @@ export default async function ParlaysPage({
         <div className="plate border-danger/40 bg-danger/10 p-4 text-sm text-paper">The card didn’t load. {card.error}</div>
       ) : null}
 
-      {card.data && card.data.games_on_slate === 0 ? (
+      {card.data && gamesOnSlate === 0 ? (
         <EmptyDay
           selected={selected}
           today={today}
@@ -59,13 +85,21 @@ export default async function ParlaysPage({
         />
       ) : null}
 
+      <PublicRecord league={league} />
+
       {card.data?.locked && tickets.length === 0 ? (
         <LockedCall
           title="The tickets are locked"
           detail="They open when the games kick off. Subscribers see them now — $19.99 a month."
         />
-      ) : card.data && card.data.games_on_slate > 0 && tickets.length > 0 ? (
+      ) : card.data && gamesOnSlate > 0 && tickets.length > 0 ? (
         <>
+          {card.data.locked ? (
+            <LockedCall
+              title="The rest of the tickets are locked"
+              detail="Finished tickets stay on the card. Subscribers see the ones that have not kicked off — $19.99 a month."
+            />
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-3">
             <Stat label="Tickets" value={String(tickets.length).padStart(2, "0")} hint="Built for this slate" />
             <Stat label="In play" value={String(card.data.eligible_legs).padStart(2, "0")} hint="Legs close to the number" />
@@ -78,11 +112,11 @@ export default async function ParlaysPage({
         </>
       ) : null}
 
-      {card.data && !card.data.locked && card.data.games_on_slate > 0 && tickets.length === 0 && !card.error ? (
+      {card.data && !card.data.locked && gamesOnSlate > 0 && tickets.length === 0 && !card.error ? (
         <div className="plate px-5 py-6">
           <p className="font-display text-3xl uppercase leading-none">Nothing cleared</p>
           <p className="mt-3 max-w-xl text-sm text-mute">
-            A leg joins when it beats a fresh price and the chance sits near that number. This slate does not have two of those in different games.
+            A same-game ticket needs a priced side plus a scorer or a prop in that game. This slate does not have two of those legs.
           </p>
         </div>
       ) : null}

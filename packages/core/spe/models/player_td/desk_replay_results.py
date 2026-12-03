@@ -30,6 +30,94 @@ def fetch_day(league, date):
         return json.load(response).get("events", [])
 
 
+def _remember_pick(selected, row, *, saved_card=False):
+    """The saved name and the other named scorer. Comparison names stay off the card."""
+    if not isinstance(row, dict):
+        return
+    if saved_card and row.get("retrospective") is not False:
+        return
+    game_id, player_id = row.get("game_id"), row.get("player_id")
+    if game_id and player_id:
+        selected.setdefault((game_id, player_id), row)
+    for lane in ("most_likely", "value_candidate"):
+        choice = (row.get("decision") or {}).get(lane) or {}
+        if not choice.get("player_id") or not choice.get("name") or not game_id:
+            continue
+        selected.setdefault((game_id, choice["player_id"]), {
+            **row, "player_id": choice["player_id"], "player_name": choice["name"],
+        })
+
+
+def _scoring_texts(payload):
+    texts = []
+    for play in (payload or {}).get("scoringPlays") or []:
+        if isinstance(play, dict) and play.get("text"):
+            texts.append(str(play["text"]))
+    for competition in ((payload or {}).get("header") or {}).get("competitions") or []:
+        for play in competition.get("scoringPlays") or []:
+            if isinstance(play, dict) and play.get("text"):
+                texts.append(str(play["text"]))
+    return texts
+
+
+def _named_on_score(name, texts):
+    target = " ".join(str(name or "").split())
+    if len(target) < 3:
+        return False
+    for text in texts:
+        line = " ".join(str(text).split())
+        if line.startswith(target) and (len(line) == len(target) or not line[len(target)].isalnum()):
+            return True
+    return False
+
+
+def _conclusive_touchdown(stat):
+    source = "" if stat is None else str(stat.source or "")
+    if source in {"espn.summary.participation_unconfirmed", "espn.summary.absent"}:
+        return False
+    return source.startswith("espn.summary")
+
+
+def card_still_open(db, date):
+    """A past card still needs a grade when a final box has not closed every saved name."""
+    from spe.db.models import Game
+    from spe.models.player_td.desk_replay import day_card_key
+
+    card = db.get(BoardSnapshot, day_card_key(date, "all"))
+    selected = {}
+    for row in ((card.payload if card is not None else None) or {}).get("rows") or []:
+        _remember_pick(selected, row, saved_card=True)
+    if not selected:
+        return False
+    games = {
+        game.game_id: game
+        for game in db.scalars(select(Game).where(Game.game_id.in_([game_id for game_id, _ in selected])))
+    }
+    for (game_id, player_id), _row in selected.items():
+        game = games.get(game_id)
+        if game is None or str(game.status or "") not in {"final", "post", "canceled", "cancelled"}:
+            return True
+        if str(game.status or "") in {"canceled", "cancelled"}:
+            continue
+        if not _conclusive_touchdown(db.get(PublishedStat, f"{game_id}|{player_id}|anytime_td")):
+            return True
+    return False
+
+
+def dates_to_refresh(db, today):
+    """The next two slates, plus every older card that still has an open result."""
+    from spe.models.player_td.desk_replay import DAY_CARD_PREFIX
+
+    near = {(today - timedelta(days=offset)).isoformat() for offset in (2, 1, 0, -1, -2)}
+    older = set()
+    prefix = DAY_CARD_PREFIX
+    for key in db.scalars(select(BoardSnapshot.key).where(BoardSnapshot.key.like(prefix + "%:all"))):
+        day = str(key)[len(prefix):].removesuffix(":all")
+        if len(day) == 10 and day < today.isoformat() and day not in near and card_still_open(db, day):
+            older.add(day)
+    return sorted(near | older)
+
+
 def refresh_results(db, date, fetch=fetch_day, summary=_fetch_summary):
     from spe.models.player_td.desk_replay import CACHE_PREFIX
     from sqlalchemy import or_
@@ -41,19 +129,15 @@ def refresh_results(db, date, fetch=fetch_day, summary=_fetch_summary):
     snapshots = db.scalars(select(BoardSnapshot).where(kickoff >= start.astimezone(UTC).isoformat(), kickoff < end.astimezone(UTC).isoformat(), or_(BoardSnapshot.key.like(CACHE_PREFIX + "%"), BoardSnapshot.key.like("guarded-desk-v1:%"), BoardSnapshot.key.like("revised-policy-v1:%"), BoardSnapshot.key.like("scorer-replay-v1:%"), BoardSnapshot.key.like("scorer-desk-v1:%"), BoardSnapshot.key.like("retrained-desk-v1:%"), BoardSnapshot.key.like("corrected-inputs-v1:%")))).all()
     selected = {}
     from spe.db.base import as_utc
-    from spe.models.player_td.desk_replay import ZONE
+    from spe.models.player_td.desk_replay import ZONE, day_card_key
+    for league in ("all", "nfl", "fbs"):
+        card = db.get(BoardSnapshot, day_card_key(date, league))
+        for row in ((card.payload if card is not None else None) or {}).get("rows") or []:
+            _remember_pick(selected, row, saved_card=True)
     for snapshot in snapshots:
         row = (snapshot.payload or {}).get("row")
         if row and as_utc(row["kickoff_utc"]).astimezone(ZONE).date().isoformat() == date:
-            selected[(row["game_id"], row["player_id"])] = row
-            # Both saved choices need observed results. Comparison-table players
-            # are not picks, and missing box-score rows must remain unresolved.
-            for lane in ("most_likely", "value_candidate"):
-                choice = (row.get("decision") or {}).get(lane)
-                if not choice or not choice.get("player_id") or not choice.get("name"):
-                    continue
-                selected[(row["game_id"], choice["player_id"])] = {
-                    **row, "player_id": choice["player_id"], "player_name": choice["name"]}
+            _remember_pick(selected, row)
     from spe.ingest.espn_box import _espn_event_id
     from spe.models.player_td.desk_market import store_archive, store_pregame_quote, summary_market, PREGAME_MARKET_ENDPOINT
     now = datetime.now(UTC)
@@ -114,11 +198,18 @@ def refresh_results(db, date, fetch=fetch_day, summary=_fetch_summary):
             missing.append(gid)
             continue
         people = parse(payload)
+        plays = _scoring_texts(payload)
+        box_lists_scores = any("anytime_td" in person["markets"] for person in people)
         for (game_id, pid), row in selected.items():
             if game_id != gid:
                 continue
             person = match_result(people, pid, row["player_name"], identities, row.get("team"))
-            if person is None or "anytime_td" not in person["markets"]:
+            if person is not None and "anytime_td" in person["markets"]:
+                actual = person["markets"]["anytime_td"]
+            elif person is None and box_lists_scores and not _named_on_score(row.get("player_name"), plays):
+                # The final box lists the scorers and this name is on none of them.
+                actual = 0
+            else:
                 missing.append(f"{gid}:{pid}")
                 continue
             key = f"{gid}|{pid}|anytime_td"
@@ -126,7 +217,7 @@ def refresh_results(db, date, fetch=fetch_day, summary=_fetch_summary):
             if stat is None:
                 stat = PublishedStat(key=key, game_id=gid, player_id=pid, market_id="anytime_td")
                 db.add(stat)
-            stat.actual = person["markets"]["anytime_td"]
+            stat.actual = actual
             stat.observed_at = datetime.now(UTC)
             stat.source = f"espn.summary:{event_id}"
             written += 1

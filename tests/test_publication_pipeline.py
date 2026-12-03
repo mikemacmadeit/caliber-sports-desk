@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 import pytest
+from spe.config import settings
 from spe.db.models import (
     Sport,
     League,
@@ -115,19 +116,27 @@ def seed(db):
         {"forecast": {"reason_codes": ["IDENTITY_CONFLICT"]}},
     ],
 )
-def test_policy_fails_closed(change):
+def test_policy_fails_closed(change, monkeypatch):
+    # This table includes a 13-minute-old quote under an explicit 12-minute policy.
+    monkeypatch.setattr(settings, 'odds_near_fresh_minutes', 12)
     assert not assess(row(**change), NOW)["eligible"]
 
 
-def test_expiry_uses_timestamps_not_cached_fresh_flag():
+@pytest.mark.parametrize('near_minutes', [12, 30])
+def test_expiry_uses_timestamps_not_cached_fresh_flag(monkeypatch, near_minutes):
+    monkeypatch.setattr(settings, 'odds_near_fresh_minutes', near_minutes)
     quote = row()
     assert assess(quote, NOW)["eligible"]
-    assert not assess(quote, NOW + timedelta(minutes=13))["eligible"]
+    boundary = NOW + timedelta(minutes=near_minutes)
+    assert assess(quote, NOW)['valid_until'] == boundary.isoformat()
+    assert assess(quote, boundary)['eligible']
+    assert not assess(quote, boundary + timedelta(seconds=1))["eligible"]
     minimum = assess(quote, NOW)["minimum_american_odds"]
     assert minimum == -105
 
 
-def test_publication_freezes_and_grades_original_price(db):
+def test_publication_freezes_and_grades_original_price(db, monkeypatch):
+    monkeypatch.setattr(settings, 'odds_near_fresh_minutes', 12)
     game = seed(db)
     assert publish(db, [row()], NOW)["published"] == 1
     db.commit()
@@ -269,13 +278,15 @@ def test_settlement_results(db, actual, result, units):
     assert entry.units == pytest.approx(units)
 
 
-def test_api_returns_saved_pick_and_history_then_expires_it(db, monkeypatch):
+@pytest.mark.parametrize('near_minutes', [12, 30])
+def test_api_returns_saved_pick_and_history_then_expires_it(db, monkeypatch, near_minutes):
     from fastapi.testclient import TestClient
     from app.main import app
     from app.deps import db_session
     from spe.props.board_cache import write_entry, WARM_MARKETS
     from spe.config import settings
 
+    monkeypatch.setattr(settings, 'odds_near_fresh_minutes', near_minutes)
     # Use real current times to exercise the route's actual clock and cache reads.
     now = datetime.now(UTC)
     seed(db)
@@ -303,7 +314,7 @@ def test_api_returns_saved_pick_and_history_then_expires_it(db, monkeypatch):
         assert len(response.json()["picks"]) == 1
         assert client.get("/v1/published/history").json()["total"] == 1
         assert client.get("/ready").status_code == 503
-        quote["price_freshness"]["observed_at"] = (now - timedelta(minutes=20)).isoformat()
+        quote["price_freshness"]["observed_at"] = (now - timedelta(minutes=near_minutes + 1)).isoformat()
         write_entry("rushing_yards", "nfl", date, [quote])
         expired = client.get(f"/v1/props/picks?league=nfl&date={date}").json()
         assert expired["picks"] == []

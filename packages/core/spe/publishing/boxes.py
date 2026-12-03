@@ -123,19 +123,41 @@ def _put_stat(db, game_id: str, player_id: str, market: str, actual: float, sour
     return True
 
 
-def ingest(db, fetch=_fetch_summary):
+def ingest(db, fetch=_fetch_summary, *, reconcile_limit=5, game_ids=None):
+    """Refresh recent/unsettled picks plus a bounded rotating slice of old finals.
+
+    The settlement lane owns the transaction/lock. A persistent cursor makes late
+    official revisions discoverable without refetching the whole archive each run.
+    Explicit game_ids support targeted operator reconciliation without a cursor.
+    """
+    from spe.publishing.store import read, write
+
+    cutoff = datetime.now(UTC) - timedelta(days=7)
+    cursor_key = "operations:published-box-reconciliation"
+    archive_ids = []
+    if game_ids is None and reconcile_limit > 0:
+        cursor = (read(cursor_key, db=db) or {}).get("after", "")
+        archive = db.query(PublishedPick.game_id).join(Game, Game.game_id == PublishedPick.game_id).filter(
+            PublishedPick.kickoff_utc < cutoff, Game.status.in_(("final", "post")),
+        ).distinct()
+        archive_ids = [r[0] for r in archive.filter(PublishedPick.game_id > cursor).order_by(PublishedPick.game_id).limit(min(reconcile_limit, 100))]
+        if not archive_ids and cursor:
+            archive_ids = [r[0] for r in archive.order_by(PublishedPick.game_id).limit(min(reconcile_limit, 100))]
     pending = (
         db.query(PublishedPick)
         .filter(or_(~db.query(PublishedResult.pick_id).filter(
                         PublishedResult.pick_id == PublishedPick.pick_id).exists(),
-                    PublishedPick.kickoff_utc >= datetime.now(UTC) - timedelta(days=7)))
+                    PublishedPick.kickoff_utc >= cutoff,
+                    PublishedPick.game_id.in_(archive_ids)))
         .all()
     )
+    if game_ids is not None:
+        pending = db.query(PublishedPick).filter(PublishedPick.game_id.in_(game_ids)).all()
     games = {r.game_id for r in pending}
     written = failed = 0
     for gid in games:
         game = db.get(Game, gid)
-        if not game or game.status != "final":
+        if not game or game.status not in {"final", "post"}:
             continue
         event_id = _espn_event_id(db, game)
         try:
@@ -172,4 +194,7 @@ def ingest(db, fetch=_fetch_summary):
             if _put_stat(db, gid, player_id, pick.market_id, actual, f"espn.summary.omitted:{event_id}", only_missing=True):
                 written += 1
     db.flush()
-    return {"status": "degraded" if failed else "ok", "written": written, "failed_games": failed}
+    if archive_ids:
+        write(cursor_key, {"after": archive_ids[-1]}, db=db)
+    return {"status": "degraded" if failed else "ok", "written": written, "failed_games": failed,
+            "reconciled_archive_games": len(archive_ids)}

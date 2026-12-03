@@ -1,5 +1,6 @@
 import { BackLink } from "@/components/BackLink";
 import { LockedCall } from "@/components/LockedCall";
+import { PublicRecord } from "@/components/PublicRecord";
 import { GameMarkets } from "@/components/GameMarkets";
 import { PickPair } from "@/components/CallCard";
 import { MarginBar } from "@/components/MarginBar";
@@ -9,7 +10,10 @@ import { LeagueBadge, TierChip } from "@/components/StatusChips";
 import { TeamMark } from "@/components/TeamMark";
 import { TodayPropPicks } from "@/components/TodayPropPicks";
 import { UsagePanel } from "@/components/UsagePanel";
+import { AtsRow } from "@/components/AtsBoard";
 import { apiGet, type GameDetail } from "@/lib/api";
+import { keepDogWeLiked, layingPointsWins, postedSpread } from "@/lib/gradeCalls";
+import { collapseAtsRows } from "@/lib/sameGame";
 import { cToF, kickoff, kickoffDate, mpsToMph } from "@/lib/format";
 import { recommendationCopy, reasonLabel } from "@/lib/labels";
 import { presentTeam } from "@/lib/teams";
@@ -92,10 +96,11 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
           Weather, who is out, and where the model and the price disagree. The call above is the published number.
         </p>
       {data.locked ? (
-        <div className="mt-6">
+        <div className="mt-6 space-y-4">
+          <PublicRecord league={g.league_id} />
           <LockedCall
             title="The game call is locked"
-            detail="Weather and the injury report stay visible. The call opens at kickoff, or now with a subscription."
+            detail="Weather and the injury report stay visible. The season record stays on the page. The call opens at kickoff, or now with a subscription."
           />
         </div>
       ) : (
@@ -355,7 +360,12 @@ type CardRow = {
 async function loadCard(leagueId: string, gameId: string): Promise<CardRow | null> {
   try {
     const board = await apiGet<{ rows: CardRow[] }>(`/v1/ats?league=${leagueId}`, 20000);
-    return board.rows.find((row) => row.game_id === gameId) ?? null;
+    const collapsed = collapseAtsRows(board.rows as AtsRow[]);
+    const exact = collapsed.find((row) => row.game_id === gameId);
+    if (exact) return exact;
+    const source = board.rows.find((row) => row.game_id === gameId);
+    if (!source) return null;
+    return collapsed.find((row) => row.home_team === source.home_team && row.away_team === source.away_team) ?? source;
   } catch {
     return null;
   }
@@ -370,7 +380,8 @@ function CardReadout({
   awayColor: string;
   homeColor: string;
 }) {
-  const settled = row.game_status === "final";
+  const card = layingPointsWins(keepDogWeLiked(postedSpread(row)));
+  const settled = card.game_status === "final";
   if (row.locked) {
     return (
       <div className="mt-6">
@@ -382,8 +393,8 @@ function CardReadout({
     <div className="plate relative mt-6 overflow-hidden px-4 py-4 sm:px-5">
       <span aria-hidden className="absolute bottom-0 left-0 top-0 w-1.5" style={{ background: awayColor }} />
       <span aria-hidden className="absolute bottom-0 right-0 top-0 w-1.5" style={{ background: homeColor }} />
-      <PickPair row={row} />
-      {settled && row.away_score != null && row.home_score != null ? (
+      <PickPair row={card} />
+      {settled && card.away_score != null && card.home_score != null ? (
         <p className="mt-3 font-mono text-[11px] uppercase tracking-wider text-mute">
           Final {row.away_score}–{row.home_score}
         </p>

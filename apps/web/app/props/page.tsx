@@ -35,7 +35,7 @@ export default async function PropsPage({
 
   const selected = dateParam || days?.today || slateToday();
   const next = days?.dates.find((d) => d > selected) ?? null;
-  const onSlate = !days || days.dates.includes(selected);
+  const onSlate = !days || days.dates.includes(selected) || selected <= days.today;
 
   return (
     <div className="space-y-8">

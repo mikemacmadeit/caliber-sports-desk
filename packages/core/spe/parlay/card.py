@@ -2,12 +2,13 @@
 
 Soft lines, where the model is in the 80s or 90s because the number sits far
 from the projection, stay off the card. Cross-game tickets multiply leg
-chances. A same-game ticket is two anytime touchdowns, and only when a
-shared-draw joint is supplied.
+chances. A same-game ticket can mix a side, a scorer, and a prop from one
+game. Two anytime touchdowns in one game still need a shared-draw joint.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -114,6 +115,7 @@ def build_parlay_card(
         tickets.append(same)
 
     moment = now or datetime.now(UTC)
+    tickets.extend(_game_tickets(rows, spreads or [], now=moment, posted=posted))
     tickets.extend(_anytime_tickets(rows, now=moment, posted=posted))
     tickets.extend(_spread_tickets(spreads or [], now=moment, posted=posted))
 
@@ -365,9 +367,178 @@ def _price_still_posted(row: dict[str, Any], now: datetime) -> bool:
     return kick is not None and kick > as_utc(now)
 
 
+def _matchup_clubs(leg: dict[str, Any]) -> tuple[str, str] | None:
+    def club(value: object) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+
+    names = tuple(sorted(name for name in (club(leg.get("player_name")), club(leg.get("opponent"))) if name))
+    if len(names) != 2:
+        return None
+    return names
+
+
+def _one_spread_per_matchup(legs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Both sides of one game are the same bet. Keep the higher chance."""
+    kept: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for leg in legs:
+        if str(leg.get("market_id") or "") != "point_spread":
+            kept.append(leg)
+            continue
+        matchup = _matchup_clubs(leg)
+        if matchup is None or matchup in seen:
+            continue
+        seen.add(matchup)
+        kept.append(leg)
+    return kept
+
+
+def _game_tickets(
+    rows: list[dict[str, Any]],
+    spreads: list[dict[str, Any]],
+    *,
+    now: datetime,
+    posted: bool = False,
+) -> list[dict[str, Any]]:
+    """One mix per game: a side, a scorer, and a counting prop when each is priced."""
+    props = [row for row in rows if _counting_leg(row, now, posted=posted)]
+    scorers = [row for row in rows if _td_leg(row, now, posted=posted)]
+    sides = _best_by_game([leg for leg in (_spread_leg(row, now, posted=posted) for row in spreads) if leg is not None])
+    moneylines = _best_by_game([leg for leg in (_moneyline_leg(row, now, posted=posted) for row in spreads) if leg is not None])
+    games = set(sides) | set(moneylines) | {_game_key(row) for row in [*props, *scorers]}
+    tickets: list[dict[str, Any]] = []
+    for game_id in sorted(games):
+        scorer = _best_row([row for row in scorers if _game_key(row) == game_id])
+        prop_pool = [row for row in props if _game_key(row) == game_id]
+        other = [row for row in prop_pool if scorer is None or str(row.get("player_id")) != str(scorer.get("player_id"))]
+        prop = _best_row(other or prop_pool)
+        side = sides.get(game_id) or moneylines.get(game_id)
+        built = _game_mix(side, scorer, prop, ticket_id=f"game-{game_id}", title="Same game")
+        if built is not None:
+            tickets.append(built)
+    return tickets
+
+
+def _game_mix(
+    side: dict[str, Any] | None,
+    scorer: dict[str, Any] | None,
+    prop: dict[str, Any] | None,
+    *,
+    ticket_id: str,
+    title: str,
+) -> dict[str, Any] | None:
+    legs = [leg for leg in (side, scorer, prop) if leg is not None]
+    families = {str(leg.get("market_id")) for leg in legs}
+    if len(legs) < 2 or len(families) < 2 or not families & set(CARD_MARKETS):
+        return None
+    sample = side or scorer or prop or {}
+    away = sample.get("away_abbr") or "Away"
+    home = sample.get("home_abbr") or "Home"
+    return _cross_ticket(
+        legs,
+        ticket_id=ticket_id,
+        kind="game",
+        title=title,
+        summary=(
+            f"{away} at {home}. A side, a scorer, and a prop from this game when each has a posted price. "
+            "The printed chance multiplies the legs. Legs in one game can move together."
+        ),
+    )
+
+
+def _best_by_game(legs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    best: dict[str, dict[str, Any]] = {}
+    for leg in legs:
+        key = _game_key(leg)
+        current = best.get(key)
+        if current is None or _p(leg) > _p(current):
+            best[key] = leg
+    return best
+
+
+def _game_key(row: dict[str, Any]) -> str:
+    away = str(row.get("away_abbr") or "").upper()
+    home = str(row.get("home_abbr") or "").upper()
+    if away.isalpha() and home.isalpha() and 2 <= len(away) <= 4 and 2 <= len(home) <= 4:
+        canon = {"LA": "LAR", "WSH": "WAS", "JAC": "JAX"}
+        return f"{canon.get(away, away)}@{canon.get(home, home)}"
+    return str(row.get("game_id") or "")
+
+
+def _counting_leg(row: dict[str, Any], now: datetime, *, posted: bool = False) -> bool:
+    if row.get("market_id") not in {"receptions", "receiving_yards", "rushing_yards"} or not row.get("player_id"):
+        return False
+    if _trivial_floor(row) or row.get("book_price") is None:
+        return False
+    if str((row.get("forecast") or {}).get("availability_status") or "") == "out":
+        return False
+    if not (LONG_MIN_P <= _p(row) <= MAX_LEG_P):
+        return False
+    if not posted and not _price_still_posted(row, now):
+        return False
+    implied = american_to_implied(int(row["book_price"]))
+    return implied > 0 and _p(row) <= implied * MAX_PRICE_GAP
+
+
+def _best_row(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not rows:
+        return None
+    return sorted(rows, key=_standard_rank)[0]
+
+
+def _moneyline_leg(row: dict[str, Any], now: datetime, *, posted: bool = False) -> dict[str, Any] | None:
+    if row.get("projection_withheld") or row.get("pick_market") == "withheld":
+        return None
+    status = str(row.get("game_status") or "scheduled")
+    if status in {"canceled", "cancelled"}:
+        return None
+    kick = _kickoff(row.get("kickoff_utc"))
+    if not posted:
+        if status not in {"scheduled", "preview", "pregame"}:
+            return None
+        if kick is None or kick <= as_utc(now):
+            return None
+    side = row.get("favored_side")
+    if side not in {"home", "away"}:
+        return None
+    chance = row.get("pick_probability")
+    if chance is None:
+        chance = row.get("p_away_win") if side == "away" else row.get("p_home_win")
+    price = row.get("away_moneyline") if side == "away" else row.get("home_moneyline")
+    if chance is None or price is None or abs(int(price)) < 100:
+        return None
+    if not (TD_MIN_P <= float(chance) <= TD_MAX_P):
+        return None
+    implied = american_to_implied(int(price))
+    if implied <= 0 or float(chance) > implied * MAX_PRICE_GAP:
+        return None
+    team = row.get("pick_team") or (row.get("away_team") if side == "away" else row.get("home_team"))
+    other = row.get("home_team") if side == "away" else row.get("away_team")
+    away_abbr, home_abbr = _side_abbrs(row)
+    return {
+        "outcome_id": f"{row.get('game_id')}:moneyline:{side}",
+        "game_id": row.get("game_id"),
+        "league_id": row.get("league_id"),
+        "player_id": f"moneyline:{side}",
+        "player_name": team or "Side",
+        "position": None,
+        "team": (away_abbr if side == "away" else home_abbr) or team or "",
+        "opponent": other or "",
+        "away_abbr": away_abbr,
+        "home_abbr": home_abbr,
+        "kickoff_utc": row.get("kickoff_utc"),
+        "market_id": "moneyline",
+        "side": side,
+        "line": None,
+        "book_price": int(price),
+        "forecast": {"p_estimate": float(chance), "availability_status": "probable"},
+    }
+
+
 def _spread_tickets(rows: list[dict[str, Any]], *, now: datetime, posted: bool = False) -> list[dict[str, Any]]:
     legs = [leg for leg in (_spread_leg(row, now, posted=posted) for row in rows) if leg is not None]
     legs.sort(key=lambda row: (-_p(row), str(row.get("kickoff_utc") or "")))
+    legs = _one_spread_per_matchup(legs)
     summary = (
         "The model's side against the number. The highest cover chances are on the two-team ticket. "
         "It is a research lean, not a play."
@@ -422,7 +593,7 @@ def _spread_leg(row: dict[str, Any], now: datetime, *, posted: bool = False) -> 
         return None
     team = row.get("ats_team") or (row.get("away_team") if side == "away" else row.get("home_team"))
     other = row.get("home_team") if side == "away" else row.get("away_team")
-    away_abbr, home_abbr = _matchup_abbrs(str(row.get("game_id") or ""), str(row.get("away_team") or ""), str(row.get("home_team") or ""))
+    away_abbr, home_abbr = _side_abbrs(row)
     return {
         "outcome_id": f"{row.get('game_id')}:spread:{side}",
         "game_id": row.get("game_id"),
@@ -441,6 +612,14 @@ def _spread_leg(row: dict[str, Any], now: datetime, *, posted: bool = False) -> 
         "book_price": int(price),
         "forecast": {"p_estimate": float(chance), "availability_status": "probable"},
     }
+
+
+def _side_abbrs(row: dict[str, Any]) -> tuple[str, str]:
+    away = str(row.get("away_abbr") or "")
+    home = str(row.get("home_abbr") or "")
+    if away.isalpha() and home.isalpha() and 2 <= len(away) <= 4 and 2 <= len(home) <= 4:
+        return away.upper(), home.upper()
+    return _matchup_abbrs(str(row.get("game_id") or ""), str(row.get("away_team") or ""), str(row.get("home_team") or ""))
 
 
 def _matchup_abbrs(game_id: str, away: str, home: str) -> tuple[str, str]:

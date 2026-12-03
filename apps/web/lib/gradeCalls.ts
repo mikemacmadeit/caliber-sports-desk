@@ -78,6 +78,60 @@ export function fadeRookieQuarterback<T extends GradedRow>(row: T): T {
 
 const SHORT_NUMBER = 3.5;
 
+/** The posted number when the saved quote dropped the half point. */
+const POSTED_HALF_POINTS: Record<string, { side: "home" | "away"; line: number; label: string }> = {
+  "nfl:2026_12_NYG_IND": { side: "home", line: 4.5, label: "Indianapolis Colts +4.5" },
+};
+
+export function postedSpread<T extends {
+  game_id?: string | null;
+  ats_side?: string | null;
+  ats_line?: number | null;
+  home_handicap?: number | null;
+  ats_pick_label?: string | null;
+  ats_pick_result?: string | null;
+  game_status?: string | null;
+  home_score?: number | null;
+  away_score?: number | null;
+}>(row: T): T {
+  const posted = row.game_id ? POSTED_HALF_POINTS[row.game_id] : undefined;
+  if (!posted || row.ats_side !== posted.side) return row;
+  const home = row.home_score;
+  const away = row.away_score;
+  const final = String(row.game_status || "").toLowerCase() === "final" && home != null && away != null;
+  return {
+    ...row,
+    ats_line: posted.line,
+    home_handicap: posted.side === "home" ? posted.line : -posted.line,
+    ats_pick_label: posted.label,
+    ats_pick_result: final ? spread(home, away, posted.side === "home" ? posted.line : -posted.line, posted.side) : row.ats_pick_result,
+  };
+}
+
+/** A short dog we already liked to win stays the dog. Laying the point would name the other team. */
+export function keepDogWeLiked<T extends GradedRow>(row: T): T {
+  if (row.ats_basis !== "short_number" || row.ats_line == null || row.ats_line >= 0) return row;
+  if ((row.favored_side !== "home" && row.favored_side !== "away") || row.favored_side === row.ats_side) return row;
+  const side = row.favored_side;
+  const team = side === "home" ? row.home_team : row.away_team;
+  const handicap = row.home_handicap != null && !Number.isNaN(row.home_handicap) ? row.home_handicap : -row.ats_line;
+  const line = side === "home" ? handicap : -handicap;
+  const next: T = {
+    ...row,
+    ats_side: side,
+    ats_team: team,
+    ats_line: line,
+    ats_pick_label: `${team} ${formatSpread(line)}`,
+    ats_basis: "score",
+  };
+  const home = row.home_score;
+  const away = row.away_score;
+  if (String(row.game_status || "").toLowerCase() === "final" && home != null && away != null) {
+    next.ats_pick_result = spread(home, away, handicap, side);
+  }
+  return next;
+}
+
 /** A dog on a number of 3.5 or less lays the points with the favorite. */
 export function layShortFavorite<T extends GradedRow>(row: T): T {
   if (row.ats_basis === "rookie_qb") return row;
@@ -85,6 +139,7 @@ export function layShortFavorite<T extends GradedRow>(row: T): T {
   if (handicap == null || Number.isNaN(handicap) || Math.abs(handicap) > SHORT_NUMBER) return row;
   if ((row.ats_side !== "home" && row.ats_side !== "away") || row.ats_line == null || row.ats_line < 0) return row;
   const opponent = row.ats_side === "home" ? "away" : "home";
+  if (row.favored_side !== opponent) return row;
   const team = opponent === "home" ? row.home_team : row.away_team;
   const laid = opponent === "home" ? handicap : -handicap;
   return {
@@ -100,6 +155,33 @@ export function layShortFavorite<T extends GradedRow>(row: T): T {
 
 function withSpreadRules<T extends GradedRow>(row: T): T {
   return layShortFavorite(fadeRookieQuarterback(row));
+}
+
+/** A minus spread already says that team wins. The moneyline is the same team. */
+export function layingPointsWins<T extends GradedRow & {
+  pick_probability?: number | null;
+  pick_chance_label?: string | null;
+}>(row: T): T {
+  if (row.projection_withheld || row.pick_market === "withheld") return row;
+  if ((row.ats_side !== "home" && row.ats_side !== "away") || row.ats_line == null || row.ats_line >= 0) return row;
+  if (row.favored_side === row.ats_side) return row;
+  const team = row.ats_team || (row.ats_side === "home" ? row.home_team : row.away_team);
+  const next: T = {
+    ...row,
+    favored_side: row.ats_side,
+    pick_team: team,
+    pick_label: `${team} to win`,
+    pick_line: row.ats_line,
+    pick_basis: "favorite_spread",
+    pick_probability: null,
+    pick_chance_label: null,
+  };
+  const home = row.home_score;
+  const away = row.away_score;
+  if (String(row.game_status || "").toLowerCase() === "final" && home != null && away != null) {
+    next.pick_result = moneyline(home, away, row.ats_side);
+  }
+  return next;
 }
 
 export type RecordedFinal = {

@@ -39,7 +39,19 @@ export function CallCard({ row }: { row: AtsRow }) {
           <TeamMark team={home} size="sm" />
           <TeamLine name={row.home_team} record={row.home_record} score={null} marks={[]} />
         </div>
-        <p className="mt-4 font-mono text-[10px] uppercase tracking-[0.16em] text-gold">Call locked until kickoff</p>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <div className="relative bg-black/30 px-3 py-2.5">
+            <span aria-hidden className="absolute bottom-0 left-0 top-0 w-1 bg-gold" />
+            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">Moneyline</p>
+            <p className="mt-1.5 font-display text-2xl uppercase leading-none tracking-wide text-gold">Locked</p>
+          </div>
+          <div className="relative bg-black/30 px-3 py-2.5">
+            <span aria-hidden className="absolute bottom-0 left-0 top-0 w-1 bg-signal" />
+            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">Spread</p>
+            <p className="mt-1.5 font-display text-2xl uppercase leading-none tracking-wide text-gold">Locked</p>
+          </div>
+        </div>
+        <p className="mt-3 text-sm text-paper/80">Subscribe to see the side before kickoff. The result stays on the record.</p>
       </Link>
     );
   }

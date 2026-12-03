@@ -41,7 +41,7 @@ export function AnytimeTdRecordPanel({ league = "all" }: { league?: string }) {
     return () => ctrl.abort();
   }, [open, retry]);
 
-  return <details onToggle={event => setOpen(event.currentTarget.open)}><summary className="cursor-pointer text-gold">Original season record</summary>{failed ? <p role="alert">Record unavailable. <button onClick={() => setRetry(n => n + 1)}>Retry</button></p> : open && !card ? <p role="status">Loading record…</p> : null}{open && card ? <AnytimeTdRecord rows={card.rows || []} takes={card.open_and_settled_takes || []} league={league} /> : null}</details>;
+  return <details onToggle={event => setOpen(event.currentTarget.open)}><summary className="cursor-pointer font-display text-3xl uppercase tracking-wide text-gold">Season touchdown record</summary>{failed ? <p role="alert">Record unavailable. <button onClick={() => setRetry(n => n + 1)}>Retry</button></p> : open && !card ? <p role="status">Loading record…</p> : null}{open && card ? <AnytimeTdRecord rows={card.rows || []} takes={card.open_and_settled_takes || []} league={league} /> : null}</details>;
 }
 
 export function AnytimeTdRecord({

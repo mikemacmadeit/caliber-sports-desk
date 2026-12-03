@@ -622,18 +622,15 @@ def _unavailable_cooldown(session: Session, event_id: str, now: datetime) -> boo
 
 
 def _adaptive_min_age(game: Game, now: datetime, default: timedelta) -> timedelta:
-    """Polling cadence: aggressive near kickoff, sparse for distant games."""
+    """Last two hours every 30 minutes. Within two days every 2 hours. Farther out once a day."""
+    del default
     kickoff = as_utc(game.kickoff_utc) or now
     hours = (kickoff - now).total_seconds() / 3600.0
     if hours <= 2:
         return timedelta(minutes=max(1, int(settings.odds_near_poll_minutes)))
-    if hours <= 6:
-        return timedelta(minutes=15)
-    if hours <= 24:
-        return timedelta(minutes=90)
-    if hours <= 72:
-        return timedelta(minutes=180)
-    return max(default, timedelta(minutes=360))
+    if hours <= float(settings.odds_mid_hours):
+        return timedelta(minutes=max(30, int(settings.odds_min_refresh_minutes)))
+    return timedelta(minutes=1440)
 
 
 def _latest_price_age_minutes(session: Session, game_id: str, now: datetime) -> float | None:
@@ -654,17 +651,12 @@ def _latest_price_age_minutes(session: Session, game_id: str, now: datetime) -> 
 
 
 def _needs_urgent_refresh(session: Session, game: Game, now: datetime) -> bool:
-    kickoff = as_utc(game.kickoff_utc) or now
-    hours = (kickoff - now).total_seconds() / 3600.0
-    if hours > 6:
-        return False
+    """A missing price is due now. A price inside the poll window is not."""
     age = _latest_price_age_minutes(session, game.game_id, now)
     if age is None:
         return True
-    from spe.market.price_age import max_fresh_minutes
-
-    ceiling = max_fresh_minutes(game.kickoff_utc, now) if hours <= 2 else float(settings.max_price_age_minutes)
-    return age > ceiling
+    allowed = _adaptive_min_age(game, now, timedelta(minutes=1440)).total_seconds() / 60.0
+    return age > allowed
 
 
 def _interleave_leagues(pending: list[tuple[str, Game, dict[str, Any]]]) -> list[tuple[str, Game, dict[str, Any]]]:

@@ -182,4 +182,6 @@ def apply_close_look(row: dict[str, Any], look: CloseLook) -> dict[str, Any]:
         favored_side=other,
         home_handicap=handicap,
     )
-    return row
+    from spe.models.ats.predict import align_moneyline_with_favorite
+
+    return align_moneyline_with_favorite(row)

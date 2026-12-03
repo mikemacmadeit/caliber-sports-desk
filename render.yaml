@@ -43,8 +43,6 @@ services:
         sync: false
       - key: CFBD_API_KEY
         sync: false
-      - key: ODDS_CREDIT_BUDGET_PER_DAY
-        value: "2000"
       - key: DISCLAIMER
         value: Research forecast only. Not betting advice. No wagering, no automated placement.
       - key: STRIPE_SECRET_KEY

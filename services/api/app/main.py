@@ -51,6 +51,7 @@ from app.queries import (
     list_props,
     prop_row,
     published_game_props,
+    recent_kickoff_days,
     ruled_out_keys,
     slate_game,
     slate_today,
@@ -150,6 +151,13 @@ async def hide_calls_until_kickoff(request: Request, call_next):
 
 @app.middleware("http")
 async def private_api_responses(request: Request, call_next):
+    # Direct API cookie clients need the same origin boundary as the web proxy.
+    # Bearer clients prove possession explicitly; Stripe webhooks do not use sessions.
+    bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and request.cookies.get("caliber_session") and not bearer:
+        origin = request.headers.get("origin")
+        if origin and origin not in _cors_origins:
+            return JSONResponse({"detail": "Request origin is not allowed."}, status_code=403)
     response = await call_next(request)
     if request.url.path.startswith("/v1/"):
         response.headers["Cache-Control"] = "private, no-store"
@@ -406,7 +414,10 @@ def days(
     today = slate_today()
     games = games_for_slate(session, None, league)
     finished_today = games_for_slate(session, today, league, keep_finished=True)
-    dates = sorted({kickoff_day(g.kickoff_utc) for g in (*games, *finished_today)})
+    dates = sorted(
+        {kickoff_day(g.kickoff_utc) for g in (*games, *finished_today) if kickoff_day(g.kickoff_utc)}
+        | recent_kickoff_days(session, league, today)
+    )
     return {"today": today, "timezone": "America/Chicago", "dates": dates}
 
 
@@ -474,7 +485,8 @@ def combined_replay(date: calendar_date, league: League = Query(default="all", p
         attach_game_marks(session, result.get("rows") or [])
         from spe.publishing.pipeline import job_status
         result["refresh_status"] = job_status(session, "production_touchdowns")
-        result["results_refresh_status"] = job_status(session, "production_settlement")
+        from spe.publishing.pipeline import settlement_status
+        result["results_refresh_status"] = settlement_status(session)
         return present(result)
     if saved and saved.get("rows"):
         attach_game_marks(session, saved.get("rows") or [])
@@ -968,12 +980,13 @@ _PARLAY_CARD_TTL_S = 600.0
 _PARLAY_CARD_NOTE = (
     "Anytime touchdown tickets use each player's chance. "
     "Spread tickets use the model's cover chance for that side. They are research leans, not plays. "
-    "A cover and a prop from the same game stay off."
+    "A same-game ticket can mix that side with a scorer and a prop."
 )
 _POSTED_PARLAY_NOTE = (
     "Built from the last number posted for this slate, including games that have kicked off. "
     "Anytime touchdown tickets use each player's chance. "
-    "Spread tickets use the model's cover chance for that side. They are research leans, not plays."
+    "Spread tickets use the model's cover chance for that side. They are research leans, not plays. "
+    "A same-game ticket can mix that side with a scorer and a prop."
 )
 
 
@@ -1062,6 +1075,9 @@ def _spreads_for_slate(session: Session, league_id: str, selected: str) -> list[
         rows = list(load_board(session).get("rows") or [])
     except Exception:
         return []
+    from spe.identity.games import collapse_board_rows
+
+    rows = collapse_board_rows(rows)
     out: list[dict[str, Any]] = []
     for row in rows:
         if league_id not in {"all", ""} and row.get("league_id") != league_id:
@@ -1398,6 +1414,9 @@ def ats_finder(
     rows = list(payload.get("rows") or [])
     if date is not None:
         rows = [r for r in rows if r.get("kickoff_utc") and kickoff_day(r["kickoff_utc"]) == date.isoformat()]
+    from spe.identity.games import collapse_board_rows
+
+    rows = collapse_board_rows(rows)
     rows = _with_recorded_results(session, rows)
     from app.queries import attach_team_marks
 
@@ -1488,12 +1507,20 @@ def ats_track_record_endpoint(
 @app.get("/v1/ats/{game_id}/research")
 def ats_game_research(
     game_id: str,
+    request: Request,
     use_ai: bool = Query(False),
     session: Session = Depends(db_session),
 ) -> dict[str, Any]:
     from spe.models.ats.board_cache import load_board
     from spe.models.ats.research import explain_ats_matchup
 
+    if use_ai:
+        from app.access import user_from_request
+        from app.auth_routes import _reserve
+        user = user_from_request(request, session)
+        if user is None or not user.is_admin:
+            raise HTTPException(403, "Administrator access required for AI generation.")
+        _reserve(request, session, "ats_ai", user.email)
     board = load_board(session)
     prediction = next((r for r in board.get("rows") or [] if r["game_id"] == game_id), None)
     if prediction is None:

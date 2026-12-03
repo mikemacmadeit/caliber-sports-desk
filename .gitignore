@@ -19,6 +19,8 @@ data/
 .mlruns/
 node_modules/
 .next/
+.next-test/
+.next-dev/
 out/
 .turbo/
 *.log

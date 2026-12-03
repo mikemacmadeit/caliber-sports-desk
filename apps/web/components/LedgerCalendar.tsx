@@ -6,11 +6,13 @@ export function LedgerCalendar({
   month,
   selected,
   units,
+  records = {},
   league,
 }: {
   month: string;
   selected: string;
   units: Record<string, number>;
+  records?: Record<string, string>;
   league: string;
 }) {
   const [year, monthNumber] = month.split("-").map(Number);
@@ -44,7 +46,7 @@ export function LedgerCalendar({
           const iso = `${month}-${day}`;
           const active = iso === selected;
           const total = units[iso];
-          const figure = total == null ? "" : signed(total);
+          const figure = total == null ? records[iso] ?? "" : signed(total);
           return (
             <Link
               key={iso}

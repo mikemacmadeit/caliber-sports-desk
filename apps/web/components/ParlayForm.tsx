@@ -16,7 +16,14 @@ export function ParlayForm({ games, props }: { games: SlateGame[]; props: PropRo
   const [busy, setBusy] = useState(false);
 
   const candidates = useMemo(
-    () => props.filter((p) => p.game_id === gameId && p.player_id),
+    () => {
+      const seen = new Set<string>();
+      return props.filter(p => {
+        if (p.game_id !== gameId || !p.player_id || p.market_id !== "anytime_td" || seen.has(p.player_id)) return false;
+        seen.add(p.player_id);
+        return true;
+      });
+    },
     [props, gameId],
   );
   const gameChoices = useMemo(() => {
@@ -30,14 +37,20 @@ export function ParlayForm({ games, props }: { games: SlateGame[]; props: PropRo
   }, [games, gameQuery]);
 
   async function evaluate() {
-    if (!legA || !legB) return;
+    if (busy || !gameId || !legA || !legB || legA === legB) return;
+    const price = Number(american);
+    if (!Number.isInteger(price) || Math.abs(price) < 100 || Math.abs(price) > 1_000_000) {
+      setOut(null);
+      setError("Enter American odds of +100 or higher, or -100 or lower (up to 1,000,000 in magnitude).");
+      return;
+    }
     setBusy(true);
     setError("");
     setOut(null);
     try {
       const payload = await browserPost<Record<string, unknown>>("/v1/parlays/evaluate", {
         game_id: gameId,
-        book_american: Number(american),
+        book_american: price,
         legs: [
           { player_id: legA, market_id: "anytime_td", side: "yes" },
           { player_id: legB, market_id: "anytime_td", side: "yes" },
@@ -53,13 +66,13 @@ export function ParlayForm({ games, props }: { games: SlateGame[]; props: PropRo
 
   return (
     <div className="plate space-y-5 p-5 md:p-6">
-      <div className="grid gap-4 md:grid-cols-4">
+      <fieldset disabled={busy} onChange={() => { setOut(null); setError(""); }} className="grid gap-4 md:grid-cols-4">
         <Field label="Game">
           <input
             className="field-input mb-2"
             value={gameQuery}
             placeholder="Find a team"
-            onChange={(e) => setGameQuery(e.target.value)}
+            onChange={(e) => { setGameQuery(e.target.value); setGameId(""); setLegA(""); setLegB(""); }}
           />
           <select
             className="field-input"
@@ -70,6 +83,7 @@ export function ParlayForm({ games, props }: { games: SlateGame[]; props: PropRo
               setLegB("");
             }}
           >
+            <option value="">{gameChoices.length ? "Select a game" : "No matching games"}</option>
             {gameChoices.map((g) => (
               <option key={g.game_id} value={g.game_id}>
                 {g.away.abbreviation} @ {g.home.abbreviation}
@@ -100,8 +114,8 @@ export function ParlayForm({ games, props }: { games: SlateGame[]; props: PropRo
         <Field label="Offered price">
           <input className="field-input font-mono" value={american} onChange={(e) => setAmerican(e.target.value)} />
         </Field>
-      </div>
-      <button onClick={evaluate} disabled={busy || !legA || !legB || legA === legB} className="btn-primary">
+      </fieldset>
+      <button onClick={evaluate} disabled={busy || !gameId || !legA || !legB || legA === legB} className="btn-primary">
         {busy ? "Running…" : "Price the ticket"}
       </button>
       {error && (

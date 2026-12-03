@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { GradedScore } from "@/components/GradedScore";
 import { LockedCall } from "@/components/LockedCall";
 import { PropExplorer } from "@/components/PropExplorer";
 import { browserGet, peekBrowserCache } from "@/lib/browserApi";
 import type { PropRow } from "@/lib/api";
+import { gradedStake } from "@/lib/stake";
 
 export function PropBoard({ league, date, market }: { league: string; date: string; market: string }) {
   const path = `/v1/props?market=${encodeURIComponent(market)}&league=${encodeURIComponent(league)}&date=${encodeURIComponent(date)}`;
@@ -146,5 +148,11 @@ function DayTally({ rows }: { rows: PropRow[] }) {
   const pending = sides.length - wins - losses - pushes - sides.filter((row) => row.result === "void").length;
   const parts = [`${wins} wins`, `${losses} losses`, `${pending} pending`];
   if (pushes) parts.push(`${pushes} pushes`);
-  return <p className="text-sm text-mute">Today · {parts.join(" · ")}</p>;
+  const stake = gradedStake(sides.map((row) => ({ result: row.result, price: row.book_price })));
+  return (
+    <div className="space-y-3">
+      <GradedScore wins={stake.wins} losses={stake.losses} units={stake.units} />
+      <p className="text-sm text-mute">Today · {parts.join(" · ")}</p>
+    </div>
+  );
 }

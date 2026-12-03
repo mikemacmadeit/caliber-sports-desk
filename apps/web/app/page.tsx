@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/PageHeader";
+import { PublicRecord } from "@/components/PublicRecord";
 import { TodayDesk } from "@/components/TodayDesk";
 import { LeagueToggle } from "@/components/LeagueToggle";
 import { DayStrip } from "@/components/DayStrip";
@@ -20,6 +21,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       lede="Research the opportunity. Understand the risk. Know your price."
       action={<LeagueToggle value={league} basePath="/" date={date} today={slateToday()} />} />
     <DayStrip today={days?.today || slateToday()} dates={days?.dates || [date]} selected={date} basePath="/" league={league} />
+    <PublicRecord league={league} />
     <TodayDesk key={`${league}:${date}`} initial={initial} league={league} date={date} />
   </div>;
 }

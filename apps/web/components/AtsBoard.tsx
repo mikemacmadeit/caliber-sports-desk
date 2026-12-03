@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CallCard } from "@/components/CallCard";
 import { withQuery } from "@/lib/days";
+import { formatUnits, stakeUnits } from "@/lib/stake";
 import type { TeamMarkInfo } from "@/lib/teams";
 
 export type AtsRow = {
@@ -41,6 +42,11 @@ export type AtsRow = {
   ats_line?: number | null;
   ats_cover_margin?: number | null;
   ats_pick_result?: "correct" | "miss" | "push" | null;
+  home_spread_price?: number | null;
+  away_spread_price?: number | null;
+  home_moneyline?: number | null;
+  away_moneyline?: number | null;
+  price_american?: number | null;
   projection_withheld?: boolean;
 };
 
@@ -91,6 +97,7 @@ export function AtsBoard({
           kicker="Moneyline"
           wins={wins}
           losses={losses}
+          units={bookUnits(settled, "ml")}
           pushes={mlPushes}
           winWord="Won"
           lossWord="Lost"
@@ -104,6 +111,7 @@ export function AtsBoard({
           kicker="Spread"
           wins={correct}
           losses={misses}
+          units={bookUnits(settled, "spread")}
           pushes={pushes}
           winWord="Covered"
           lossWord="Missed"
@@ -220,10 +228,38 @@ function toggleHref(
   });
 }
 
+function bookUnits(rows: AtsRow[], book: Book): number | null {
+  let total = 0;
+  let priced = 0;
+  for (const row of rows) {
+    const result = book === "ml" ? row.pick_result : row.ats_pick_result;
+    if (result !== "correct" && result !== "miss") continue;
+    const price = book === "spread" ? spreadPrice(row) : moneylinePrice(row);
+    if (book === "ml" && price == null) continue;
+    priced += 1;
+    total += stakeUnits(price, result === "correct");
+  }
+  if (book === "ml" && priced === 0) return null;
+  return Math.round(total * 10000) / 10000;
+}
+
+function moneylinePrice(row: AtsRow): number | null {
+  const raw = row.favored_side === "away" ? row.away_moneyline : row.favored_side === "home" ? row.home_moneyline : null;
+  if (raw == null || !Number.isFinite(raw) || Math.abs(raw) < 100) return null;
+  return raw;
+}
+
+function spreadPrice(row: AtsRow): number | null {
+  const raw = row.ats_side === "away" ? row.away_spread_price : row.ats_side === "home" ? row.home_spread_price : row.price_american;
+  if (raw == null || !Number.isFinite(raw) || Math.abs(raw) < 100) return null;
+  return raw;
+}
+
 function Ledger({
   kicker,
   wins,
   losses,
+  units,
   pushes,
   winWord,
   lossWord,
@@ -236,6 +272,7 @@ function Ledger({
   kicker: string;
   wins: number;
   losses: number;
+  units: number | null;
   pushes: number;
   winWord: string;
   lossWord: string;
@@ -265,6 +302,9 @@ function Ledger({
           {wins}–{losses}
         </span>
         {rate ? <span className="font-display text-2xl leading-none tracking-wide text-gold">{rate}</span> : null}
+      </p>
+      <p className={`mt-2 font-mono text-sm ${units == null || wins + losses === 0 ? "text-mute" : units > 0 ? "text-green-300" : units < 0 ? "text-red-300" : "text-paper"}`}>
+        {units == null || wins + losses === 0 ? "—" : `${formatUnits(units)} units`}
       </p>
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
         {mark("correct", winWord, wins, "text-gold")}

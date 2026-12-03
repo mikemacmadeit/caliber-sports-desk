@@ -372,7 +372,9 @@ def _p(row: dict[str, Any]) -> float | None:
 
 
 def _trivial_floor(row: dict[str, Any]) -> bool:
-    if row.get("market_id") != "receptions" or row.get("line") is None:
+    """A line that flips on one catch or one yard is not a published call."""
+    market = row.get("market_id")
+    if market not in {"receptions", "rushing_yards", "receiving_yards"} or row.get("line") is None:
         return False
     number = float(row["line"])
     side = str(row.get("side") or "")

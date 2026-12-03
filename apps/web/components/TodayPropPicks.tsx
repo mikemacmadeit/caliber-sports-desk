@@ -1,9 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { GradedScore } from "@/components/GradedScore";
 import { LockedCall } from "@/components/LockedCall";
 import type { PropPick, PropPickCard } from "@/lib/api";
 import { marketLabel } from "@/lib/format";
+import { withoutTrivialLines } from "@/lib/sameGame";
+import { gradedStake } from "@/lib/stake";
 
 function hasBoard(card: PropPickCard | null) {
   if (!card) return false;
@@ -50,7 +53,7 @@ export function TodayPropPicks({ league, date, gameId, market, initialCard = nul
   if (!card) return <p className="text-sm text-mute">Checking published opportunities…</p>;
   const posted = Array.isArray(card.day);
   const source = posted ? card.day! : card.picks;
-  const picks = source.filter(p => (!gameId || p.game_id === gameId) && (!market || p.market_id === market) &&
+  const picks = withoutTrivialLines(source).filter(p => (!gameId || p.game_id === gameId) && (!market || p.market_id === market) &&
     !p.locked && (posted || (p.qualification?.eligible && p.qualification.valid_until && Date.parse(p.qualification.valid_until) > now)));
   if (!picks.length && (card.locked || source.some((pick) => pick.locked))) {
     return (
@@ -64,7 +67,15 @@ export function TodayPropPicks({ league, date, gameId, market, initialCard = nul
     if (hideWhenEmpty) return null;
     return <p className="plate px-5 py-6 text-sm text-mute">No qualifying opportunity right now. A pick needs a verified price, sufficient data, and enough estimated value.</p>;
   }
+  const upcomingLocked = card.locked || source.some((pick) => pick.locked);
   return <div className="space-y-3">
+    {upcomingLocked ? (
+      <LockedCall
+        title="Upcoming calls are locked"
+        detail="Graded calls stay on this page. Subscribers see the ones that have not kicked off — $19.99 a month."
+      />
+    ) : null}
+    <GradedScore {...gradedStake(picks.map((pick) => ({ result: pick.result, price: pick.book_price, units: pick.units })))} />
     <p className="text-sm text-mute">Today · {tally(picks)}</p>
     <div className="grid gap-3 md:grid-cols-2">{picks.map(p => <PropResultCard key={p.pick_id || `${p.game_id}-${p.market_id}-${p.player_name}`} pick={p} />)}</div>
   </div>;

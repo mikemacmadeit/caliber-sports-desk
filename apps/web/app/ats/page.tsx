@@ -5,6 +5,9 @@ import { PageHeader } from "@/components/PageHeader";
 import { apiGet } from "@/lib/api";
 import { slateToday, validDay, validLeague, withQuery, type SlateDays } from "@/lib/days";
 import { callsForDate } from "@/lib/atsDay";
+import { keepDogWeLiked, layingPointsWins, postedSpread } from "@/lib/gradeCalls";
+import { withMoneylinePrices } from "@/lib/moneylinePrices";
+import { collapseAtsRows } from "@/lib/sameGame";
 
 type AtsPayload = {
   as_of: string;
@@ -36,7 +39,12 @@ export default async function AtsPage({
   const boardView = view === "open" || view === "final" ? view : "all";
   const boardResult = result === "correct" || result === "miss" || result === "push" ? result : undefined;
   const boardBook = book === "ml" || book === "spread" ? book : undefined;
-  const dayRows = await callsForDate(data?.rows ?? [], selected, league);
+  const dayRows = await withMoneylinePrices(
+    collapseAtsRows(await callsForDate(data?.rows ?? [], selected, league)).map((row) =>
+      layingPointsWins(keepDogWeLiked(postedSpread(row))),
+    ),
+    selected,
+  );
   const filters = {
     sort,
     side,

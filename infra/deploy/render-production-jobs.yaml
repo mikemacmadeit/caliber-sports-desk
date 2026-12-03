@@ -35,8 +35,6 @@ services:
       name: caliber-api-xtkn
       type: web
       envVarKey: CFBD_API_KEY
-  - key: ODDS_CREDIT_BUDGET_PER_DAY
-    value: '2000'
 - type: cron
   runtime: docker
   plan: starter
@@ -97,8 +95,8 @@ services:
   dockerfilePath: ./Dockerfile
   dockerContext: .
   name: caliber-touchdowns
-  schedule: '4-59/5 * * * *'
-  dockerCommand: python -m worker.supervise --lane touchdowns --timeout 240
+  schedule: '4,34 * * * *'
+  dockerCommand: python -m worker.supervise --lane touchdowns --timeout 720
   envVars:
   - key: APP_ENV
     value: prod

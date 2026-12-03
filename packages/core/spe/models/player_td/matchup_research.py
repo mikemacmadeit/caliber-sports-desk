@@ -132,8 +132,9 @@ def case_score(row, football):
     paths = ((row.get('desk_analysis') or {}).get('combination') or {}).get('scoring_paths') or {}
     research = paths.get('research') or {}
     p = row['forecast']['p_estimate']
-    near = [r for r in paths.get('paths',[]) if r['path'] in ('rush_5','rush_10','rec_endzone','rec_redzone')]
-    opportunities = sum(r['projected_opportunities'] for r in near)
+    weights = {'rush_5': 4., 'rec_endzone': 3., 'rush_10': 2., 'rush_20': 1., 'rec_redzone': 1.}
+    near = [r for r in paths.get('paths',[]) if r['path'] in weights]
+    opportunities = sum(weights[r['path']] * r.get('projected_opportunities', 0) for r in near)
     favorable = [r for r in paths.get('paths',[]) if r['opponent_position_sample']>=10 and r['opponent_rate_ratio']>=1.1 and r['projected_opportunities']>=.25]
     qb = research.get('quarterback') or {}
     qb_edge = bool(qb.get('usable') and qb.get('player_redzone_targets',0)>=3 and qb.get('redzone_team_rank',99)<=2)
@@ -152,7 +153,7 @@ def case_score(row, football):
     if concentrated: reasons.append('concentrated_scoring_role')
     if script_edge: reasons.append('game_script_role')
     score = .50*p + .20*min(opportunities/2,1) + .15*bool(favorable) + .10*qb_edge + .05*bool(rising or script_edge)
-    return {'score':round(score,6),'supported':bool(football['supported'] and reasons and p>=.15),
+    return {'score':round(score,6),'supported':bool(football['supported'] and reasons),
         'advantages':reasons,'scoring_area_opportunities':opportunities,
         'note':'Editorial research ranking, not a scoring probability or demonstrated betting edge.'}
 

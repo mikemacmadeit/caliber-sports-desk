@@ -7,6 +7,7 @@ canonical id; child facts are retargeted when safe; alias rows stay as
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -50,18 +51,24 @@ def kickoff_day(kickoff: datetime) -> str:
     return aware.astimezone(SLATE_TZ).date().isoformat()
 
 
+def _club_token(team_id: str, teams: dict[str, Team] | None) -> str:
+    """One token per club. A display name beats a provider-specific id."""
+    team = teams.get(team_id) if teams else None
+    name = getattr(team, "name", None) if team is not None else None
+    if isinstance(name, str) and name.strip():
+        return re.sub(r"[^a-z0-9]", "", name.lower())
+    if teams:
+        links = linked_team_ids(teams.get(team_id)) or {team_id}
+        team_id = sorted(links, key=_team_sort_key)[0]
+    return normalize_team_id(team_id)
+
+
 def matchup_key(game: Game, teams: dict[str, Team] | None = None) -> tuple[str, str, str, str] | None:
     day = kickoff_day(game.kickoff_utc)
     if not day:
         return None
-    home = normalize_team_id(game.home_team_id)
-    away = normalize_team_id(game.away_team_id)
-    if teams:
-        # Prefer canonical club ids via linked aliases when the row itself is odd.
-        home_links = linked_team_ids(teams.get(game.home_team_id)) or {game.home_team_id}
-        away_links = linked_team_ids(teams.get(game.away_team_id)) or {game.away_team_id}
-        home = normalize_team_id(sorted(home_links, key=_team_sort_key)[0])
-        away = normalize_team_id(sorted(away_links, key=_team_sort_key)[0])
+    home = _club_token(game.home_team_id, teams)
+    away = _club_token(game.away_team_id, teams)
     return (game.league_id, day, home, away)
 
 
@@ -335,3 +342,156 @@ def _retarget_children(session: Session, alias_id: str, canonical_id: str) -> di
 
 def exclude_non_canonical_tiers() -> tuple[str, ...]:
     return ("demo", ALIAS_TIER, "historical", "season")
+
+
+def _club_name(value: object) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+
+
+def _record_games(record: object) -> int:
+    if not isinstance(record, str) or "-" not in record:
+        return 0
+    total = 0
+    for part in record.split("-"):
+        part = part.strip()
+        if not part.isdigit():
+            return 0
+        total += int(part)
+    return total
+
+
+def board_matchup_key(row: dict[str, Any]) -> tuple[str, str, tuple[str, str]] | None:
+    """Same clubs on the same Chicago slate day, whatever id the provider used."""
+    home = _club_name(row.get("home_team"))
+    away = _club_name(row.get("away_team"))
+    kick = row.get("kickoff_utc")
+    if not home or not away or not kick:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(kick).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    day = kickoff_day(stamp)
+    if not day:
+        return None
+    return (str(row.get("league_id") or ""), day, tuple(sorted((home, away))))
+
+
+def _board_rank(row: dict[str, Any]) -> tuple[int, float, int]:
+    try:
+        sample = float(row.get("sample_size") or 0)
+    except (TypeError, ValueError):
+        sample = 0.0
+    games = _record_games(row.get("home_record")) + _record_games(row.get("away_record"))
+    gid = str(row.get("game_id") or "")
+    provider = 2 if gid.startswith("nfl:") else 1 if gid.startswith("espn:") else 0
+    return (games, sample, provider)
+
+
+_ABBR_CANON = {"LA": "LAR", "WSH": "WAS", "JAC": "JAX"}
+
+
+def _useful_mark(mark: object) -> bool:
+    if not isinstance(mark, dict):
+        return False
+    return bool(mark.get("nick") or mark.get("location") or mark.get("primary"))
+
+
+def _prefer_mark(kept: dict[str, Any], other: dict[str, Any], side: str) -> None:
+    kept_key = f"{side}_mark"
+    abbr_key = f"{side}_abbr"
+    if not _useful_mark(kept.get(kept_key)) and _useful_mark(other.get(kept_key)):
+        kept[kept_key] = other.get(kept_key)
+    abbr = str(kept.get(abbr_key) or "").upper()
+    other_abbr = str(other.get(abbr_key) or "").upper()
+    if abbr in _ABBR_CANON and other_abbr == _ABBR_CANON[abbr]:
+        kept[abbr_key] = other_abbr
+    elif not abbr and other_abbr:
+        kept[abbr_key] = other.get(abbr_key)
+
+
+def _half_point_quote(cluster: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The half-point number wins when a second quote is the neighboring whole number."""
+    numbered: list[tuple[float, dict[str, Any]]] = []
+    for row in cluster:
+        try:
+            handicap = float(row.get("home_handicap"))
+        except (TypeError, ValueError):
+            continue
+        numbered.append((handicap, row))
+    for handicap, row in numbered:
+        if abs(abs(handicap) % 1 - 0.5) > 1e-6:
+            continue
+        if any(abs(other - handicap) == 0.5 and abs(other - round(other)) < 1e-6 for other, _ in numbered):
+            return row
+    return None
+
+
+def _take_half_point(kept: dict[str, Any], quote: dict[str, Any] | None) -> None:
+    if quote is None:
+        return
+    try:
+        handicap = float(quote.get("home_handicap"))
+    except (TypeError, ValueError):
+        return
+    if kept.get("home_handicap") == handicap:
+        return
+    kept["home_handicap"] = handicap
+    for key in ("home_spread_price", "away_spread_price", "sportsbook"):
+        if quote.get(key) is not None:
+            kept[key] = quote.get(key)
+    side = kept.get("ats_side")
+    if side in {"home", "away"}:
+        line = handicap if side == "home" else -handicap
+        kept["ats_line"] = line
+        team = kept.get("ats_team")
+        if team:
+            from spe.models.ats.predict import format_spread_line
+
+            kept["ats_pick_label"] = f"{team} {format_spread_line(line)}"
+    if kept.get("pick_market") == "spread" and kept.get("favored_side") in {"home", "away"}:
+        kept["pick_line"] = handicap if kept.get("favored_side") == "home" else -handicap
+
+
+def collapse_board_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per matchup. Keep the season record, and borrow a complete mark."""
+    grouped: dict[tuple[str, str, tuple[str, str]], list[dict[str, Any]]] = {}
+    order: list[tuple[str, str, tuple[str, str]] | None] = []
+    loose: list[dict[str, Any]] = []
+    for row in rows:
+        key = board_matchup_key(row)
+        if key is None:
+            loose.append(row)
+            order.append(None)
+            continue
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+        grouped[key].append(row)
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, tuple[str, str]]] = set()
+    loose_at = 0
+    for key in order:
+        if key is None:
+            out.append(loose[loose_at])
+            loose_at += 1
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        cluster = grouped[key]
+        kept = dict(max(cluster, key=_board_rank))
+        for other in cluster:
+            if other is kept or other.get("game_id") == kept.get("game_id"):
+                continue
+            _prefer_mark(kept, other, "home")
+            _prefer_mark(kept, other, "away")
+        abbr = str(kept.get("home_abbr") or "").upper()
+        if abbr in _ABBR_CANON:
+            kept["home_abbr"] = _ABBR_CANON[abbr]
+        abbr = str(kept.get("away_abbr") or "").upper()
+        if abbr in _ABBR_CANON:
+            kept["away_abbr"] = _ABBR_CANON[abbr]
+        _take_half_point(kept, _half_point_quote(cluster))
+        out.append(kept)
+    return out

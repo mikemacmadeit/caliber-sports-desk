@@ -205,9 +205,21 @@ def test_unconfirmed_participation_withdraws_a_grade_without_erasing_history(db)
     db.add(PublishedResult(pick_id=pick.pick_id, result="loss", actual=0, units=-1, settled_at=NOW, evidence={}))
     db.add(PublishedStat(key="g|p|rushing_yards", game_id="g", player_id="p", market_id="rushing_yards",
         actual=0, observed_at=NOW, source="espn.summary.participation_unconfirmed"))
-    db.commit(); settle(db); db.commit(); settle(db); db.commit()
+    # Remain deterministic and exercise evidence arriving beyond the recent-game window.
+    later = NOW + timedelta(days=30)
+    db.commit(); settle(db, later); db.commit(); settle(db, later); db.commit()
     assert db.query(PublishedResult).one().result == "loss"
     assert db.query(PublishedCorrection).one().result == "pending"
     result = history(db)
     assert result["rows"][0]["result"] == "pending" and result["rows"][0]["units"] is None
     assert result["summaries"][0]["accuracy"]["graded"] == 0
+    stat = db.get(PublishedStat, "g|p|rushing_yards")
+    stat.actual = 80
+    stat.source = "espn.summary:official"
+    stat.observed_at = later + timedelta(hours=1)
+    db.commit()
+    settle(db, later + timedelta(hours=2)); db.commit()
+    settle(db, later + timedelta(hours=3)); db.commit()
+    assert db.query(PublishedCorrection).count() == 2
+    assert history(db)["rows"][0]["result"] == "win"
+    assert db.query(PublishedResult).one().result == "loss"

@@ -20,7 +20,7 @@ WITH ranked AS (
  SELECT g.game_id,s.player_id,coalesce(s.team_id,r.team_id) AS team_id,g.kickoff_utc,
  g.home_team_id,g.away_team_id,p.position_group AS position,s.provider,
  s.carries,s.targets,s.receptions,s.rush_td,s.rec_td,s.gl_carries,s.rz_targets,p.name AS player_name,
- s.rush_yards,s.rec_yards,
+ s.rush_yards,s.rec_yards,s.observed_at,s.ingested_at,s.provider AS source,
  ROW_NUMBER() OVER (PARTITION BY g.game_id,s.player_id ORDER BY
  CASE WHEN s.provider IN ('nflverse','cfbd') THEN 0 ELSE 1 END,
  s.revision DESC,s.ingested_at DESC,r.revision DESC) AS rn
@@ -34,10 +34,12 @@ WITH ranked AS (
  AND p.position_group IN ('QB','RB','WR','TE','FB')
  AND coalesce(s.team_id,r.team_id) IS NOT NULL
  AND s.quality_status NOT IN ('quarantined','invalid')
+ AND (:reconstructed OR s.observed_at <= :information_cutoff)
 ), charted AS (
  SELECT DISTINCT s.game_id FROM player_game_stats s JOIN games g ON s.game_id=g.game_id
  WHERE s.provider='nflverse' AND s.quality_status='pbp_opportunities'
  AND g.kickoff_utc>=:start AND g.kickoff_utc<:cutoff
+ AND (:reconstructed OR s.observed_at <= :information_cutoff)
 )
 SELECT q.*,CASE WHEN c.game_id IS NOT NULL THEN 1 ELSE 0 END AS charted
 FROM ranked q LEFT JOIN charted c ON c.game_id=q.game_id WHERE q.rn=1
@@ -50,6 +52,7 @@ def load_history(db, league, cutoff, *, reconstructed=False):
         start = start.replace(year=start.year - 1)
     rows = [dict(r) for r in db.execute(text(HISTORY_SQL), {
         "league": league, "start": start, "cutoff": cutoff - timedelta(hours=6),
+        "information_cutoff": cutoff, "reconstructed": reconstructed,
     }).mappings()]
     for row in rows:
         if not row.pop("charted"):
@@ -84,14 +87,13 @@ def enrich_desk_rows(db, rows, now=None):
     for league in {r["league_id"] for r in atd}:
         preferred_model = load_model(league)
         candidate_model = load_model(league, research_candidate=True) if league == "nfl" else None
-        history = OpportunityHistory(prepare_history(load_history(db, league, now), aliases))
         from spe.models.player_td.desk_evidence import load_evidence, current_context, explanations
-        history.evidence = load_evidence(league)
+        evidence = load_evidence(league)
+        histories = {}
         combined_model = load_combined_model(league)
         rich_candidate = (load_combined_model(league, research_candidate=True, version="desk_combined_v5")
                           or load_combined_model(league, research_candidate=True))
         rich_allocations = {}
-        allocator = AllocationHistory(history)
         allocations = {}
         market_contexts = {}
         from spe.models.player_td.scouting_report import capture_matchup, model_fields, build_report
@@ -103,6 +105,14 @@ def enrich_desk_rows(db, rows, now=None):
             team = canonical_team(row.get("team_id"), aliases)
             opp = canonical_team(row.get("opponent_id"), aliases)
             cutoff = min(now, kick) if kick else now
+            # Older games must not inherit revisions first observed after their
+            # information cutoff. Reuse one history/allocator per cutoff, not
+            # one current history across an entire mixed-time slate.
+            if cutoff not in histories:
+                history = OpportunityHistory(prepare_history(load_history(db, league, cutoff), aliases))
+                history.evidence = evidence
+                histories[cutoff] = (history, AllocationHistory(history))
+            history, allocator = histories[cutoff]
             from spe.models.player_td.desk_market import context_for_game, market_features, market_pick_eligible
             market_key = (row["game_id"], cutoff)
             if market_key not in market_contexts:

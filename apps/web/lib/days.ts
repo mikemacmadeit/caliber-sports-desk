@@ -53,23 +53,36 @@ function shiftDay(iso: string, delta: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
-/** Chips start on today. A full season of dates must not push the strip back to September. */
+const LOOKBACK_DAYS = 21;
+const MAX_CHIPS = 45;
+
+/** Today stays in the strip. Earlier days sit to the left so the bar can scroll back. */
 export function dayWindow(today: string, dates: string[], selected: string): string[] {
   const upcoming = dates.filter((d) => d >= today).sort();
   const last = upcoming.length ? upcoming[upcoming.length - 1] : today;
-  let start = today;
+  let forwardStart = today;
   if (selected > today) {
     const horizon = shiftDay(selected, -15);
-    if (horizon > start) start = horizon;
+    if (horizon > forwardStart) forwardStart = horizon;
   }
-  const end = last > shiftDay(start, 15) ? shiftDay(start, 15) : last;
+  let end = last > shiftDay(forwardStart, 15) ? shiftDay(forwardStart, 15) : last;
+  if (selected > end) end = selected;
+  if (end < today) end = today;
+  let start = shiftDay(today, -LOOKBACK_DAYS);
+  if (selected < start) start = selected;
+  const out = fillDays(start, end);
+  if (out.includes(selected) || !selected) return out.length ? out : [today];
+  return fillDays(shiftDay(selected, -(MAX_CHIPS - 1)), selected);
+}
+
+function fillDays(start: string, end: string): string[] {
   const out: string[] = [];
   let cursor = start;
-  while (cursor <= end && out.length < 16) {
+  while (cursor <= end && out.length < MAX_CHIPS) {
     out.push(cursor);
     cursor = addDay(cursor);
   }
-  return out.length ? out : [today];
+  return out;
 }
 
 export function withQuery(path: string, query: Record<string, string | undefined>): string {

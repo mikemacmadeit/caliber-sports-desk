@@ -26,7 +26,8 @@ const page = load('apps/web/app/anytime-td/page.tsx', {
   '@/components/DayStrip': dayStrip,
   '@/components/LeagueToggle': leagueToggle,
   '@/components/PageHeader': {PageHeader: ({action}) => action},
-  '@/components/AnytimeTdRecord': {AnytimeTdRecord: () => null},
+  '@/components/PublicRecord': {PublicRecord: () => null},
+  '@/components/AnytimeTdRecord': {AnytimeTdRecordPanel: () => null},
   '@/components/AnytimeTdResearchBoard': {AnytimeTdResearchBoard: () => null},
   '@/components/AnytimeTdBoard': {AnytimeTdBoard: ({date, league}) => React.createElement('div', {'data-board': `${league}:${date}`})},
   '@/lib/api': {apiGet: async path => path.startsWith('/v1/days')
@@ -35,7 +36,20 @@ const page = load('apps/web/app/anytime-td/page.tsx', {
 }).default;
 
 async function run() {
-  const render = async params => renderToStaticMarkup(await page({searchParams: Promise.resolve(params)}));
+  // Resolve async server children before using React's synchronous static renderer.
+  async function resolve(tree) {
+    if (Array.isArray(tree)) return Promise.all(tree.map(resolve));
+    if (!React.isValidElement(tree)) return tree;
+    if (typeof tree.type === 'function' && tree.type.constructor.name === 'AsyncFunction') {
+      return resolve(await tree.type(tree.props));
+    }
+    if (tree.props.children !== undefined) {
+      const children = await resolve(tree.props.children);
+      return React.cloneElement(tree, {}, ...(Array.isArray(children) ? children : [children]));
+    }
+    return tree;
+  }
+  const render = async params => renderToStaticMarkup(await resolve(await page({searchParams: Promise.resolve(params)})));
   const nfl = await render({league:'nfl'});
   assert.ok(nfl.includes('data-board="nfl:2026-11-15"'), 'NFL opens the nearest upcoming game day');
   assert.ok(nfl.includes('No NFL games today. Showing Sun, Nov 15 picks.'));

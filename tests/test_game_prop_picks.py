@@ -50,6 +50,19 @@ def test_soft_lines_and_catch_floors_stay_off():
     assert build_game_prop_picks(rows) == []
 
 
+def test_a_half_yard_line_stays_off():
+    row = _row(
+        player_name="Matthew Stafford",
+        market_id="rushing_yards",
+        side="over",
+        line=0.5,
+        book_price=154,
+        forecast={"p_estimate": 0.52, "ev_after_haircut": 0.08},
+    )
+    assert build_game_prop_picks([row]) == []
+    assert select_desk_props([{**row, "model_lean": True}]) == []
+
+
 def test_a_stale_slate_has_no_recommendation():
     assert build_game_prop_picks([_row(price_freshness={"status": "stale", "is_current_opportunity": False})]) == []
 

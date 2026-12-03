@@ -3,6 +3,9 @@ import { LedgerRecord, type LedgerCard, type YearRecord } from "@/components/Led
 import { PageHeader } from "@/components/PageHeader";
 import { apiGet } from "@/lib/api";
 import { validDay, validLeague, validMonth, dayParts, slateToday } from "@/lib/days";
+import { completeYear } from "@/lib/fullYear";
+import { marksForMonth } from "@/lib/ledgerMarks";
+
 
 export default async function TrackRecordPage({
   searchParams,
@@ -14,19 +17,26 @@ export default async function TrackRecordPage({
   const selected = validDay(params.date) || previousDay(slateToday());
   const month = validMonth(params.month) || selected.slice(0, 7);
   const when = dayParts(selected);
-  const [card, calendar, year] = await Promise.all([
-    apiGet<LedgerCard>(`/v1/published/day?date=${selected}&league=${league}`, 12000).catch(() => null),
-    apiGet<{ units: Record<string, number> }>(`/v1/published/calendar?month=${month}&league=${league}`, 12000).catch(() => null),
-    apiGet<YearRecord>(`/v1/published/year?year=${selected.slice(0, 4)}&league=${league}`, 12000).catch(() => null),
+  // Keep the API's grades, archive provenance and aggregates together. A board
+  // or bundled archive cannot fill a missing official result or total.
+  const [loaded, calendar, year] = await Promise.all([
+    apiGet<LedgerCard>(`/v1/published/day?date=${selected}&league=${league}`, 20000).catch(() => null),
+    apiGet<{ units: Record<string, number>; records?: Record<string, string> }>(`/v1/published/calendar?month=${month}&league=${league}`, 20000).catch(() => null),
+    apiGet<YearRecord>(`/v1/published/year?year=${selected.slice(0, 4)}&league=${league}`, 20000).catch(() => null),
   ]);
-  const units = calendar?.units ?? {};
+  const marked = calendar
+    ? await marksForMonth(month, league, calendar.units ?? {}, loaded, selected)
+    : { units: {} as Record<string, number>, records: {} as Record<string, string>, card: loaded };
+  const card = marked.card;
+  const dates = card?.dates ?? loaded?.dates ?? [];
+  const yearRecord = await completeYear(year, dates, league, slateToday());
 
   return (
     <div className="space-y-8">
       <PageHeader
         kicker="Original picks · original prices"
         title="The permanent record"
-        lede="Pick a day. The spreads, the prop calls, and every anytime touchdown the desk named stay here, including the ones that lost."
+        lede="Pick a day to see saved pregame recommendations at their original prices. Research selections and unverified archives stay separate from betting returns."
       />
       <nav className="flex flex-wrap gap-3" aria-label="League">
         {["all", "nfl", "fbs"].map((item) => (
@@ -35,16 +45,8 @@ export default async function TrackRecordPage({
           </Link>
         ))}
       </nav>
-      {!card || !calendar || !year ? <p role="status" className="text-sm text-mute">Some records are temporarily unavailable. Refresh to try again.</p> : null}
-      <LedgerRecord
-        month={month}
-        selected={selected}
-        league={league}
-        title={`${when.weekday} · ${when.monthDay}`}
-        card={card}
-        units={units}
-        year={year}
-      />
+      {!card || !year || !calendar ? <p role="status" className="text-sm text-mute">Some records are temporarily unavailable. Refresh to try again.</p> : null}
+      <LedgerRecord month={month} selected={selected} league={league} title={`${when.weekday} · ${when.monthDay}`} card={card} units={marked.units} records={{ ...(calendar?.records ?? {}), ...marked.records }} year={yearRecord} />
     </div>
   );
 }

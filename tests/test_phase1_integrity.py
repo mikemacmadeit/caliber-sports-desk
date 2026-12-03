@@ -17,7 +17,7 @@ from spe.db.models import (
     Team,
     Venue,
 )
-from spe.identity.games import choose_canonical, find_duplicate_groups, repair_canonical_games
+from spe.identity.games import choose_canonical, collapse_board_rows, find_duplicate_groups, repair_canonical_games
 from spe.identity.roster import eligible_players_for_game, sync_current_rosters
 from spe.integrity.phase1 import run_phase1_repair
 
@@ -120,6 +120,138 @@ def test_repair_marks_espn_alias_and_maps(db):
         .one()
     )
     assert mapped.canonical_id == "nfl:2026_09_CIN_ATL"
+
+
+def test_same_clubs_under_different_ids_are_one_game(db):
+    _base(db)
+    db.add_all(
+        [
+            Team(team_id="nfl:KC", league_id="nfl", name="Kansas City Chiefs", abbreviation="KC"),
+            Team(team_id="kc", league_id="nfl", name="Kansas City Chiefs", abbreviation="KC"),
+            Team(team_id="nfl:LA", league_id="nfl", name="Los Angeles Rams", abbreviation="LA"),
+            Team(team_id="nfl:LAR", league_id="nfl", name="Los Angeles Rams", abbreviation="LAR"),
+        ]
+    )
+    kick = datetime(2026, 12, 4, 1, 15, tzinfo=UTC)
+    db.add_all(
+        [
+            Game(
+                game_id="nfl:2026_13_KC_LA",
+                season_id="nfl-2026",
+                league_id="nfl",
+                home_team_id="nfl:LA",
+                away_team_id="nfl:KC",
+                kickoff_utc=kick,
+                venue_id="v1",
+                data_tier="upcoming",
+                status="scheduled",
+                week=13,
+            ),
+            Game(
+                game_id="espn:nfl:401873096",
+                season_id="nfl-2026",
+                league_id="nfl",
+                home_team_id="nfl:LAR",
+                away_team_id="kc",
+                kickoff_utc=kick,
+                venue_id="v1",
+                data_tier="upcoming",
+                status="scheduled",
+                week=13,
+            ),
+        ]
+    )
+    db.commit()
+    groups = find_duplicate_groups(db, upcoming_only=True)
+    assert len(groups) == 1
+    assert {game.game_id for game in groups[0]} == {"nfl:2026_13_KC_LA", "espn:nfl:401873096"}
+    from app.queries import games_for_slate
+
+    listed = games_for_slate(db, "2026-12-03", "nfl", keep_finished=True)
+    assert [game.game_id for game in listed] == ["nfl:2026_13_KC_LA"]
+
+
+def test_one_board_row_keeps_the_real_record_and_the_crest():
+    rows = collapse_board_rows(
+        [
+            {
+                "game_id": "espn:nfl:401873096",
+                "league_id": "nfl",
+                "kickoff_utc": "2026-12-04T01:15:00+00:00",
+                "home_team": "Los Angeles Rams",
+                "away_team": "Kansas City Chiefs",
+                "home_record": "7-4",
+                "away_record": "1-0",
+                "sample_size": 1,
+                "home_abbr": "LAR",
+                "away_abbr": "KC",
+                "home_mark": {"nick": "Rams", "location": "Los Angeles"},
+                "away_mark": {"nick": "Chiefs", "location": "Kansas City"},
+            },
+            {
+                "game_id": "nfl:2026_13_KC_LA",
+                "league_id": "nfl",
+                "kickoff_utc": "2026-12-04T01:15:00+00:00",
+                "home_team": "Los Angeles Rams",
+                "away_team": "Kansas City Chiefs",
+                "home_record": "7-4",
+                "away_record": "8-3",
+                "sample_size": 11,
+                "home_abbr": "LA",
+                "away_abbr": "KC",
+                "home_mark": {"logo": "https://example/la.png"},
+                "away_mark": {"logo": "https://example/kc.png"},
+            },
+        ]
+    )
+    assert len(rows) == 1
+    assert rows[0]["game_id"] == "nfl:2026_13_KC_LA"
+    assert rows[0]["away_record"] == "8-3"
+    assert rows[0]["home_abbr"] == "LAR"
+    assert rows[0]["home_mark"]["nick"] == "Rams"
+
+
+def test_duplicate_quote_keeps_the_half_point():
+    rows = collapse_board_rows(
+        [
+            {
+                "game_id": "espn:nfl:401873096",
+                "league_id": "nfl",
+                "kickoff_utc": "2026-12-04T01:15:00+00:00",
+                "home_team": "Los Angeles Rams",
+                "away_team": "Kansas City Chiefs",
+                "home_record": "7-4",
+                "away_record": "1-0",
+                "home_handicap": 2.5,
+                "home_spread_price": -113,
+                "away_spread_price": -106,
+                "sportsbook": "draftkings",
+            },
+            {
+                "game_id": "nfl:2026_13_KC_LA",
+                "league_id": "nfl",
+                "kickoff_utc": "2026-12-04T01:15:00+00:00",
+                "home_team": "Los Angeles Rams",
+                "away_team": "Kansas City Chiefs",
+                "home_record": "7-4",
+                "away_record": "8-3",
+                "home_handicap": 2.0,
+                "home_spread_price": -108,
+                "away_spread_price": -110,
+                "sportsbook": "betmgm",
+                "ats_side": "home",
+                "ats_team": "Los Angeles Rams",
+                "ats_line": 2.0,
+                "ats_pick_label": "Los Angeles Rams +2",
+            },
+        ]
+    )
+    assert rows[0]["game_id"] == "nfl:2026_13_KC_LA"
+    assert rows[0]["away_record"] == "8-3"
+    assert rows[0]["home_handicap"] == 2.5
+    assert rows[0]["ats_line"] == 2.5
+    assert rows[0]["ats_pick_label"] == "Los Angeles Rams +2.5"
+    assert rows[0]["sportsbook"] == "draftkings"
 
 
 def test_eligible_roster_uses_week_not_historical_open_rows(db):

@@ -90,6 +90,9 @@ class OpportunityHistory:
             totals.update(kickoff_utc=first["kickoff_utc"], game_id=first["game_id"],
                           complete_player_box=all(p['provider']=='espn.complete_box' for p in players),
                           nflverse_context=first.get("nflverse_context", {}))
+            observed = [as_utc(p.get('observed_at')) for p in players]
+            totals['observed_at'] = max(observed).isoformat() if observed and all(observed) else None
+            totals['source'] = sorted({str(p.get('source') or p.get('provider') or '') for p in players})
             for pos in ("QB", "RB", "WR", "TE"):
                 totals[pos] = sum(float(p["rush_td"] or 0) + float(p["rec_td"] or 0)
                                   for p in players if p["position"] == pos)

@@ -236,7 +236,7 @@ SHORT_NUMBER = 3.5
 
 
 def apply_short_favorite(row: dict[str, Any]) -> dict[str, Any]:
-    """A dog on a number of 3.5 or less lays the points with the favorite instead."""
+    """Lay a short dog with the favorite only when that favorite is already the moneyline."""
     if row.get("ats_basis") == "rookie_qb":
         return row
     handicap = _finite(row.get("home_handicap"))
@@ -245,6 +245,8 @@ def apply_short_favorite(row: dict[str, Any]) -> dict[str, Any]:
     if handicap is None or abs(handicap) > SHORT_NUMBER or line is None or line < 0 or side not in {"home", "away"}:
         return row
     opponent = "away" if side == "home" else "home"
+    if row.get("favored_side") != opponent:
+        return row
     home = str(row.get("home_team") or "Home")
     away = str(row.get("away_team") or "Away")
     team = home if opponent == "home" else away
@@ -399,10 +401,72 @@ def _named_spread(row: dict[str, Any]) -> bool:
     return row.get("ats_side") in {"home", "away"} and bool(row.get("ats_pick_label"))
 
 
+def align_moneyline_with_favorite(row: dict[str, Any]) -> dict[str, Any]:
+    """A minus spread already says that team wins. The moneyline is the same team."""
+    if row.get("projection_withheld") or row.get("pick_market") == "withheld":
+        return row
+    side = row.get("ats_side")
+    line = _finite(row.get("ats_line"))
+    if side not in {"home", "away"} or line is None or line >= 0 or row.get("favored_side") == side:
+        return row
+    home = str(row.get("home_team") or "Home")
+    away = str(row.get("away_team") or "Away")
+    team = row.get("ats_team") or (home if side == "home" else away)
+    row["favored_side"] = side
+    row["pick_team"] = team
+    row["pick_label"] = f"{team} to win"
+    row["pick_line"] = line
+    row["pick_basis"] = "favorite_spread"
+    row["pick_probability"] = None
+    if str(row.get("game_status") or "").lower() == "final":
+        row["pick_result"] = grade_displayed_pick(
+            status="final",
+            home_score=row.get("home_score"),
+            away_score=row.get("away_score"),
+            pick_market="straight_up",
+            favored_side=side,
+            home_handicap=row.get("home_handicap"),
+        )
+    return row
+
+
+def restore_short_dog_we_liked(row: dict[str, Any]) -> dict[str, Any]:
+    """A short dog we already liked to win stays the dog. Laying the point would name the other team."""
+    line = _finite(row.get("ats_line"))
+    side = row.get("ats_side")
+    winner = row.get("favored_side")
+    if row.get("ats_basis") != "short_number" or line is None or line >= 0 or side not in {"home", "away"}:
+        return row
+    if winner not in {"home", "away"} or winner == side:
+        return row
+    home = str(row.get("home_team") or "Home")
+    away = str(row.get("away_team") or "Away")
+    handicap = _finite(row.get("home_handicap"))
+    if handicap is None:
+        handicap = -line if winner == "home" else line
+    restored = handicap if winner == "home" else -handicap
+    team = home if winner == "home" else away
+    row["ats_side"] = winner
+    row["ats_team"] = team
+    row["ats_line"] = restored
+    row["ats_pick_label"] = f"{team} {format_spread_line(restored)}"
+    row["ats_basis"] = "score"
+    row["ats_pick_result"] = grade_displayed_pick(
+        status=row.get("game_status"),
+        home_score=row.get("home_score"),
+        away_score=row.get("away_score"),
+        pick_market="spread",
+        favored_side=winner,
+        home_handicap=handicap,
+    )
+    return row
+
+
 def attach_spread_pick(row: dict[str, Any]) -> dict[str, Any]:
-    """Add the cover side to a board row. The winner pick stays as it is."""
+    """Add the cover side. A favorite on the number is also the moneyline."""
     apply_rookie_qb_fade(row)
     apply_short_favorite(row)
+    restore_short_dog_we_liked(row)
     if row.get("ats_basis") in {"rookie_qb", "short_number"} and _named_spread(row):
         if _game_has_started(row):
             row["ats_locked"] = True
@@ -414,7 +478,7 @@ def attach_spread_pick(row: dict[str, Any]) -> dict[str, Any]:
             favored_side=row.get("ats_side"),
             home_handicap=row.get("home_handicap"),
         )
-        return row
+        return align_moneyline_with_favorite(row)
     if _game_has_started(row) and (_named_spread(row) or row.get("ats_locked") is True) and not (
         row.get("ats_basis") == "number" and lays_points_with_fewer_wins(row)
     ):
@@ -427,7 +491,7 @@ def attach_spread_pick(row: dict[str, Any]) -> dict[str, Any]:
             favored_side=row.get("ats_side"),
             home_handicap=row.get("home_handicap"),
         )
-        return row
+        return align_moneyline_with_favorite(row)
     if row.get("projection_withheld") or row.get("pick_market") == "withheld":
         row["ats_side"] = None
         row["ats_team"] = None
@@ -470,7 +534,7 @@ def attach_spread_pick(row: dict[str, Any]) -> dict[str, Any]:
         favored_side=pick["ats_side"],
         home_handicap=row.get("home_handicap"),
     )
-    return row
+    return align_moneyline_with_favorite(row)
 
 
 def select_ats_board_frame(frame: pd.DataFrame, now: datetime) -> pd.DataFrame:

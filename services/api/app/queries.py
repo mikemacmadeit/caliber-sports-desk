@@ -184,6 +184,26 @@ def kickoff_day(dt: datetime) -> str:
     return aware.astimezone(SLATE_TZ).date().isoformat()
 
 
+def recent_kickoff_days(session: Session, league: str | None, today: str, lookback_days: int = 21) -> set[str]:
+    """Kickoff days on the slate today and in the previous few weeks, including finals."""
+    start = datetime.fromisoformat(today).replace(tzinfo=SLATE_TZ) - timedelta(days=lookback_days)
+    end = datetime.fromisoformat(today).replace(tzinfo=SLATE_TZ) + timedelta(days=1)
+    stmt = select(Game.kickoff_utc).where(
+        Game.kickoff_utc >= start.astimezone(UTC),
+        Game.kickoff_utc < end.astimezone(UTC),
+        Game.data_tier.notin_(("demo", "alias")),
+        Game.status.notin_(("canceled", "cancelled")),
+    )
+    if league and league not in {"all", ""}:
+        stmt = stmt.where(Game.league_id == league)
+    found: set[str] = set()
+    for kickoff in session.scalars(stmt):
+        day = kickoff_day(kickoff)
+        if day and day <= today:
+            found.add(day)
+    return found
+
+
 def games_for_slate(
     session: Session,
     date: str | None,

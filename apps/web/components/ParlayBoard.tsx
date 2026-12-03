@@ -1,13 +1,16 @@
 import Link from "next/link";
+import { GradedScore } from "@/components/GradedScore";
 import { TeamMark } from "@/components/TeamMark";
 import type { ParlayLeg, ParlayTicket } from "@/lib/api";
 import { ticketLine } from "@/lib/calls";
 import { kickoffParts, marketLabel } from "@/lib/format";
+import { gradedStake } from "@/lib/stake";
 import { club } from "@/lib/teams";
 
 export function ParlayBoard({ tickets }: { tickets: ParlayTicket[] }) {
   return (
     <div className="space-y-4">
+      <GradedScore {...gradedStake(tickets.map((ticket) => ({ result: ticket.result, price: ticket.price_american })))} />
       <p className="text-sm text-mute">Today · {tally(tickets)}. Experimental parlay research. Combined odds are estimates and may span sportsbooks; they are not a verified ticket quote or part of the published singles record.</p>
       {tickets.map((ticket, index) => {
         const tone = ticketTone(ticket.kind);
@@ -87,7 +90,7 @@ function ticketTone(kind: string) {
       shell: "border-flare/25",
     };
   }
-  if (kind === "best_chance" || kind === "spread") {
+  if (kind === "best_chance" || kind === "spread" || kind === "game") {
     return {
       title: "text-3xl text-paper sm:text-5xl",
       chance: "text-2xl text-gold sm:text-3xl",
@@ -103,6 +106,7 @@ function ticketTone(kind: string) {
 
 function legPick(leg: ParlayLeg) {
   if (leg.market_id === "anytime_td") return "Anytime TD";
+  if (leg.market_id === "moneyline") return "Moneyline";
   if (leg.market_id === "point_spread") {
     if (leg.line == null) return "Spread";
     const line = leg.line > 0 ? `+${leg.line}` : String(leg.line);

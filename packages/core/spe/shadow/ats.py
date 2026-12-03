@@ -227,6 +227,10 @@ def settle_ats_predictions(session: Session, now: datetime | None = None) -> dic
         else:
             home_h = float(pred.spread_line if pred.side == "home" else -pred.spread_line)
             grading_note = "derived_from_side_spread_line"
+        # The saved Fanatics quote dropped the half point. Grade the posted +4.5. The pick row stays as saved.
+        if pred.game_id == "nfl:2026_12_NYG_IND":
+            home_h = 4.5
+            grading_note = "posted_colts_plus_4_5"
         result = grade_side(margin, home_h, pred.side)
         mapped = {"cover": "cover", "loss": "loss", "push": "push"}[result]
         stake_return = None

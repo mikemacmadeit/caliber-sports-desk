@@ -24,7 +24,7 @@ from spe.ingest.odds_budget import (
     reserve_credits,
     spendable_for_bucket,
 )
-from spe.ingest.odds_live import _interleave_leagues, _match_events, _market_bucket, _recently_fetched  # shared matching/dedupe
+from spe.ingest.odds_live import _adaptive_min_age, _interleave_leagues, _match_events, _market_bucket, _recently_fetched  # shared matching/dedupe
 from spe.ingest.snapshots import append_raw
 from spe.ingest.store import upsert_coverage
 from spe.ingest.values import as_float, as_int, as_str
@@ -140,7 +140,8 @@ def ingest_odds_spreads(
             break
         dedupe_id = _spread_dedupe_id(str(event["id"]))
         # Dedupe against prior *spreads* fetches only — not props (bare event id).
-        if fixture_odds is None and _recently_fetched(session, dedupe_id, now, timedelta(minutes=20)):
+        spread_age = _adaptive_min_age(game, now, timedelta(minutes=1440))
+        if fixture_odds is None and _recently_fetched(session, dedupe_id, now, spread_age):
             totals["events_skipped"] += 1
             totals["skipped_dedup"] += 1
             continue
