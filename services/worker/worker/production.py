@@ -2,11 +2,18 @@
 import argparse
 import json
 
-from spe.publishing.pipeline import production_cycle
-
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--lane', choices=('odds', 'inputs', 'settlement', 'touchdowns'), required=True)
     args = parser.parse_args()
-    print(json.dumps(production_cycle(args.lane), default=str), flush=True)
+    if args.lane == 'settlement':
+        # The grading stages each load the desk. This parent only holds the lock.
+        from worker.settlement_lane import run_settlement
+        result = run_settlement()
+    else:
+        from spe.publishing.pipeline import production_cycle
+        result = production_cycle(args.lane)
+    print(json.dumps(result, default=str), flush=True)
+    if args.lane == 'settlement' and result.get('status') not in {'ok', 'already_running'}:
+        raise SystemExit(1)

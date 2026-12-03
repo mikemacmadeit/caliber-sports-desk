@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from contextlib import contextmanager
 from sqlalchemy import text
 from spe.db.base import as_utc, new_id
 from spe.db.models import JobRun
-from spe.db.session import session_factory, get_engine, init_db
+from spe.db.session import session_factory, init_db
+from spe.publishing.locks import lane_lock
+from spe.publishing.settlement_names import SETTLEMENT_STEPS
 
 # The homepage and the ATS board have to be written before the price download.
 # That download, and a long score of games that already kicked off, used to run
@@ -39,128 +40,12 @@ JOBS = {
     "production_settlement_started": 2400,
     "production_settlement_results": 2400,
     "production_settlement_boxes": 2400,
-    "production_settlement_ledger": 2400,
+    "production_settlement_published": 2400,
+    "production_settlement_frozen": 2400,
+    "production_settlement_settle": 2400,
     "production_settlement_ats": 2400,
     "production_settlement_shadow": 2400,
 }
-
-SETTLEMENT_STEPS = (
-    "production_settlement_started",
-    "production_settlement_results",
-    "production_settlement_boxes",
-    "production_settlement_ledger",
-    "production_settlement_ats",
-    "production_settlement_shadow",
-)
-
-
-@contextmanager
-def lane_lock(lane):
-    # Session-level advisory locks remain held across commits and release on crash.
-    # The database drops a socket after several minutes. Hold the lock on a
-    # connection that is renewed before that, and never fail the lane because
-    # the unlock itself finds a dead socket.
-    if get_engine().dialect.name == "postgresql":
-        import threading
-        import time
-
-        key = {"odds": 81301, "inputs": 81302, "settlement": 81303, "touchdowns": 81304}[lane]
-        state = {"held": False}
-        stop = threading.Event()
-        ready = threading.Event()
-
-        def _keep():
-            failures = 0
-            while not stop.is_set():
-                conn = None
-                try:
-                    conn = get_engine().connect()
-                    locked = bool(conn.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": key}).scalar())
-                    conn.commit()
-                    state["held"] = locked
-                    ready.set()
-                    if not locked:
-                        return
-                    failures = 0
-                    opened = time.monotonic()
-                    while not stop.is_set() and time.monotonic() - opened < 150:
-                        if stop.wait(20):
-                            break
-                        conn.execute(text("SELECT 1"))
-                        conn.commit()
-                except Exception:
-                    state["held"] = False
-                    failures += 1
-                    if not ready.is_set() and failures >= 3:
-                        ready.set()
-                        return
-                    if stop.is_set():
-                        return
-                    time.sleep(1)
-                    continue
-                finally:
-                    if conn is not None:
-                        try:
-                            if state["held"]:
-                                conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
-                                conn.commit()
-                        except Exception:
-                            pass
-                        try:
-                            conn.close()
-                        except Exception:
-                            pass
-            state["held"] = False
-
-        keeper = threading.Thread(target=_keep, name=f"lane-lock-{lane}", daemon=True)
-        keeper.start()
-        ready.wait(15)
-        try:
-            yield bool(state["held"])
-        finally:
-            stop.set()
-            keeper.join(timeout=5)
-    else:
-        import os
-        from spe.config import settings
-
-        lock_path = settings.parquet_dir.parent / f"production-{lane}.lock"
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            # Opening with "w" truncates the file and raises PermissionError on
-            # Windows while another job already holds it. That crashed the lane
-            # instead of reporting it busy.
-            file = open(lock_path, "a+b")
-        except OSError:
-            yield False
-            return
-        acquired = False
-        try:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-
-                    if file.seek(0, os.SEEK_END) < 1:
-                        file.write(b"0")
-                        file.flush()
-                    file.seek(0)
-                    msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                acquired = True
-            except OSError:
-                acquired = False
-            yield acquired
-        finally:
-            if acquired:
-                if os.name == "nt":
-                    file.seek(0)
-                    msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl.flock(file.fileno(), fcntl.LOCK_UN)
-            file.close()
 
 
 def run_step(name, fn):
@@ -656,16 +541,25 @@ def settlement_boxes(db):
     return {"status": "degraded" if degraded else "ok", "leagues": [row.get("status") for row in boxes]}
 
 
-def settlement_ledger(db):
+def settlement_published(db):
     from spe.publishing.boxes import ingest as ingest_published_boxes
-    from spe.publishing.ledger import record_frozen_desk_picks, settle
 
-    published = ingest_published_boxes(db)
+    published = ingest_published_boxes(db) or {}
+    return {"status": published.get("status") or "ok"}
+
+
+def settlement_frozen(db):
+    from spe.publishing.ledger import record_frozen_desk_picks
+
     record_frozen_desk_picks(db)
+    return {"status": "ok"}
+
+
+def settlement_grade(db):
+    from spe.publishing.ledger import settle
+
     result = settle(db) or {}
-    if published.get("status") == "degraded":
-        result["status"] = "degraded"
-    return {"status": result.get("status") or "ok", "published": published.get("status")}
+    return {"status": result.get("status") or "ok"}
 
 
 def settlement_ats(db):
@@ -700,7 +594,9 @@ def settlement_operation(name):
         "production_settlement_started": settlement_started,
         "production_settlement_results": settlement_results,
         "production_settlement_boxes": settlement_boxes,
-        "production_settlement_ledger": settlement_ledger,
+        "production_settlement_published": settlement_published,
+        "production_settlement_frozen": settlement_frozen,
+        "production_settlement_settle": settlement_grade,
         "production_settlement_ats": settlement_ats,
         "production_settlement_shadow": settlement_shadow,
     }[name]
@@ -794,6 +690,8 @@ def production_cycle(lane):
             return _run_named_steps(names, input_operation, "worker.input_step")
         if lane == "touchdowns":
             return run_step("production_touchdowns", refresh_touchdown_cards)
+        # Production cron uses worker.settlement_lane instead, so this process
+        # is not still loaded when a grading stage starts.
         return _run_named_steps(list(SETTLEMENT_STEPS), settlement_operation, "worker.settlement_step")
 
 

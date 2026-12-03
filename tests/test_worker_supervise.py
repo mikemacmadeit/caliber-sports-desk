@@ -7,6 +7,24 @@ import sys
 import pytest
 
 
+def test_grading_parent_does_not_load_the_desk():
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join((
+        str(root / "packages" / "core"),
+        str(root / "services" / "worker"),
+    ))}
+    code = (
+        "import sys\n"
+        "import worker.settlement_lane as lane\n"
+        "assert 'spe.publishing.pipeline' not in sys.modules\n"
+        "from spe.publishing.pipeline import SETTLEMENT_STEPS, settlement_operation\n"
+        "assert tuple(lane.SETTLEMENT_STEPS) == tuple(SETTLEMENT_STEPS)\n"
+        "for name in SETTLEMENT_STEPS:\n"
+        "    settlement_operation(name)\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, env=env)
+
+
 @pytest.mark.skipif(os.name == 'nt', reason='Hosting cancellation uses POSIX process groups')
 def test_host_cancellation_stops_owned_worker():
     root = Path(__file__).resolve().parents[1]

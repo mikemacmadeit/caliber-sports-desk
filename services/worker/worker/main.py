@@ -1874,6 +1874,13 @@ def main() -> None:
         parser.add_argument("command")
         parser.add_argument("--lane", choices=("odds", "inputs", "settlement", "touchdowns"), required=True)
         args = parser.parse_args()
+        if args.lane == "settlement":
+            from worker.settlement_lane import run_settlement
+            result = run_settlement()
+            print(json.dumps(result, default=str))
+            if result.get("status") not in {"ok", "already_running"}:
+                raise SystemExit(1)
+            return
         from spe.publishing.pipeline import production_cycle
         print(json.dumps(production_cycle(args.lane), default=str))
         return
