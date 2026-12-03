@@ -9,6 +9,22 @@ from spe.db.base import as_utc, new_id
 from spe.db.models import JobRun
 from spe.db.session import session_factory, get_engine, init_db
 
+# The homepage and the ATS board have to be written before the price download.
+# That download, and a long score of games that already kicked off, used to run
+# until the database dropped the connection. ATS never started, and the live
+# card stayed empty. Score today's still-upcoming games first, refresh ATS from
+# lines already stored, then download and publish again.
+ODDS_LANE = (
+    "production_ats",
+    "production_publish",
+    "production_pregame_availability",
+    "production_odds",
+    "production_spreads",
+    "production_publish",
+    "production_ats",
+)
+
+
 JOBS = {
     "production_odds": 900,
     "production_pregame_availability": 900,
@@ -20,6 +36,7 @@ JOBS = {
     "production_inputs": 2400,
     "production_weather": 10800,
     "production_nflverse": 8 * 3600,
+    "production_settlement_started": 2400,
     "production_settlement_results": 2400,
     "production_settlement_boxes": 2400,
     "production_settlement_ledger": 2400,
@@ -28,6 +45,7 @@ JOBS = {
 }
 
 SETTLEMENT_STEPS = (
+    "production_settlement_started",
     "production_settlement_results",
     "production_settlement_boxes",
     "production_settlement_ledger",
@@ -39,15 +57,69 @@ SETTLEMENT_STEPS = (
 @contextmanager
 def lane_lock(lane):
     # Session-level advisory locks remain held across commits and release on crash.
+    # The database drops a socket after several minutes. Hold the lock on a
+    # connection that is renewed before that, and never fail the lane because
+    # the unlock itself finds a dead socket.
     if get_engine().dialect.name == "postgresql":
-        with get_engine().connect() as conn:
-            key = {"odds": 81301, "inputs": 81302, "settlement": 81303, "touchdowns": 81304}[lane]
-            locked = conn.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": key}).scalar()
-            try:
-                yield bool(locked)
-            finally:
-                if locked:
-                    conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+        import threading
+        import time
+
+        key = {"odds": 81301, "inputs": 81302, "settlement": 81303, "touchdowns": 81304}[lane]
+        state = {"held": False}
+        stop = threading.Event()
+        ready = threading.Event()
+
+        def _keep():
+            failures = 0
+            while not stop.is_set():
+                conn = None
+                try:
+                    conn = get_engine().connect()
+                    locked = bool(conn.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": key}).scalar())
+                    conn.commit()
+                    state["held"] = locked
+                    ready.set()
+                    if not locked:
+                        return
+                    failures = 0
+                    opened = time.monotonic()
+                    while not stop.is_set() and time.monotonic() - opened < 150:
+                        if stop.wait(20):
+                            break
+                        conn.execute(text("SELECT 1"))
+                        conn.commit()
+                except Exception:
+                    state["held"] = False
+                    failures += 1
+                    if not ready.is_set() and failures >= 3:
+                        ready.set()
+                        return
+                    if stop.is_set():
+                        return
+                    time.sleep(1)
+                    continue
+                finally:
+                    if conn is not None:
+                        try:
+                            if state["held"]:
+                                conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+                                conn.commit()
+                        except Exception:
+                            pass
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+            state["held"] = False
+
+        keeper = threading.Thread(target=_keep, name=f"lane-lock-{lane}", daemon=True)
+        keeper.start()
+        ready.wait(15)
+        try:
+            yield bool(state["held"])
+        finally:
+            stop.set()
+            keeper.join(timeout=5)
     else:
         import os
         from spe.config import settings
@@ -117,7 +189,15 @@ def run_step(name, fn):
     try:
         with session_factory() as db:
             summary = fn(db) or {}
-            db.commit()
+            # Publish commits each batch on its own connection. This session
+            # then sits idle until the server closes it. Losing that idle
+            # socket must not throw away batches that are already saved.
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                if not summary.get("persisted"):
+                    raise
         stop.set()
         pulse.join(timeout=3)
         summary = {**summary, "duration_seconds": round((datetime.now(UTC)-started).total_seconds(), 3), "heartbeat_at": datetime.now(UTC).isoformat()}
@@ -162,42 +242,312 @@ def run_step(name, fn):
         release_processing_memory()
 
 
-def publish_slate(db, date):
-    """Save probabilities and pregame decisions in one transaction, on one connection."""
+def _board_game_ids(games, now, *, upcoming_only=False):
+    """Games still on the homepage come first. A dropped run must leave those, not only games that already kicked off."""
+    dead = {"final", "in_progress", "canceled", "cancelled", "postponed"}
+    future, rest = [], []
+    for game in games:
+        if getattr(game, "status", None) in dead:
+            continue
+        kick = as_utc(getattr(game, "kickoff_utc", None))
+        if kick and kick > now:
+            future.append(game)
+        elif not upcoming_only:
+            rest.append(game)
+    future.sort(key=lambda game: as_utc(game.kickoff_utc))
+    ordered = future if upcoming_only else [*future, *rest]
+    return [game.game_id for game in ordered]
+
+
+# Counting props. Touchdowns stay on the anytime card.
+COUNTING_MARKETS = ("receptions", "rushing_yards", "receiving_yards")
+STARTED_KEY = "props-started-v1:"
+
+
+def started_games(games, now):
+    """Games that have kicked off, finals first. Canceled games stay off."""
+    skip = {"canceled", "cancelled", "postponed"}
+    started = []
+    for game in games:
+        if getattr(game, "status", None) in skip:
+            continue
+        kick = as_utc(getattr(game, "kickoff_utc", None))
+        if kick is None or kick > now:
+            continue
+        started.append(game)
+    started.sort(key=lambda game: (
+        0 if getattr(game, "status", None) in {"final", "post"} else 1,
+        as_utc(game.kickoff_utc),
+    ))
+    return started
+
+
+def merge_prop_rows(existing, fresh, game_ids):
+    """Keep every other game. Replace rows for the games just scored."""
+    ids = {str(game_id) for game_id in game_ids}
+    kept = [row for row in existing if isinstance(row, dict) and str(row.get("game_id") or "") not in ids]
+    return [*kept, *[row for row in fresh if isinstance(row, dict)]]
+
+
+def merge_desk_calls(existing, fresh):
+    """Add the started games' calls without dropping the ones still to come."""
+    ids = {str(row.get("game_id") or "") for row in fresh if isinstance(row, dict) and row.get("game_id")}
+    kept = [row for row in existing if isinstance(row, dict) and str(row.get("game_id") or "") not in ids]
+    return [*kept, *fresh]
+
+
+def publish_started_props(db, date=None):
+    """Score and grade props for games that have already kicked off.
+
+    The live publish pass leaves those games off so a timeout cannot erase the
+    upcoming card. This pass adds them beside that card and grades finals.
+    """
+    import time
+    from app.queries import games_for_slate, kickoff_day
+    from spe.publishing.store import read
+
+    day = date or kickoff_day(datetime.now(UTC))
+    now = datetime.now(UTC)
+    games = started_games(games_for_slate(db, day, "all", keep_finished=True), now)
+    attempted = set((read(STARTED_KEY + day, db=db) or {}).get("game_ids") or [])
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+    missing = [game.game_id for game in games if game.game_id not in attempted]
+    print(f"publish_started_props {day} started={len(games)} missing={len(missing)}", flush=True)
+    # Leave time in the settlement window to grade what this pass just saved.
+    deadline = time.monotonic() + 480
+    scored = []
+    failed = 0
+    for index in range(0, len(missing), 4):
+        if time.monotonic() > deadline:
+            print(f"publish_started_props {day} scoring paused remaining={len(missing) - len(scored)}", flush=True)
+            break
+        chunk = missing[index:index + 4]
+        if not _score_started_chunk(day, chunk):
+            failed += 1
+            continue
+        scored.extend(chunk)
+        _remember_started(day, chunk)
+        print(f"publish_started_props {day} scored {len(scored)}/{len(missing)}", flush=True)
+    graded = _grade_started_props(day, [game.game_id for game in games])
+    status = "degraded" if failed and not scored and not graded else "ok"
+    return {
+        "status": status,
+        "date": day,
+        "started": len(games),
+        "scored_games": len(scored),
+        "failed_batches": failed,
+        "graded": graded,
+    }
+
+
+def _score_started_chunk(date, chunk):
+    """Write one handful of started games onto the existing board. Never replace it."""
+    import time
+    from sqlalchemy.exc import OperationalError
     from app.queries import list_props
-    from spe.props.board_cache import write_entry, WARM_MARKETS
-    from spe.publishing.ledger import publish
-    from spe.shadow.desk_ledger import freeze_desk_rows
+    from spe.props.board_cache import read_entry, write_entry
     from spe.publishing.local_board import scoring_signature
 
-    all_rows = list_props(db, None, None, None, "all", date)
-    freeze_desk_rows(db, all_rows)
-    signature = scoring_signature()
-    for market in WARM_MARKETS:
-        rows = [r for r in all_rows if r["market_id"] == market]
+    signature = None
+    for market in COUNTING_MARKETS:
+        saved = False
+        for attempt in (1, 2):
+            try:
+                with session_factory() as batch:
+                    if signature is None:
+                        signature = scoring_signature()
+                    rows = list_props(batch, market, None, None, "all", date, game_ids=chunk)
+                    for league in ("all", "nfl", "fbs"):
+                        entry = read_entry(market, league, date, session=batch) or {}
+                        fresh = rows if league == "all" else [row for row in rows if row.get("league_id") == league]
+                        write_entry(
+                            market,
+                            league,
+                            date,
+                            merge_prop_rows(entry.get("rows") or [], fresh, chunk),
+                            session=batch,
+                            scoring_signature=signature or entry.get("scoring_signature"),
+                        )
+                    batch.commit()
+                    saved = True
+                    break
+            except OperationalError:
+                print(f"publish_started_props {date} {market} attempt {attempt}", flush=True)
+                time.sleep(2)
+            except Exception as exc:
+                print(f"publish_started_props {date} {market} {type(exc).__name__}", flush=True)
+                return False
+        if not saved:
+            return False
+    return True
+
+
+def _remember_started(date, game_ids):
+    from spe.publishing.store import read, write
+
+    with session_factory() as db:
+        prior = set((read(STARTED_KEY + date, db=db) or {}).get("game_ids") or [])
+        write(STARTED_KEY + date, {"game_ids": sorted(prior | set(game_ids))}, db=db)
+        db.commit()
+
+
+def _grade_started_props(date, game_ids):
+    """Fill box scores for the started props and save the win or loss on the card."""
+    from spe.props.board_cache import read_entry, write_entry
+    from spe.props.game_picks import saved_desk_props, select_desk_props, store_desk_props
+    from spe.desk.day_results import apply_recorded_results
+    from spe.ingest.espn_box import _fetch_summary
+    from spe.models.player_td.desk_replay_results import fetch_day
+    from spe.ingest.espn_scoreboard import upsert_scoreboard_events
+
+    ids = {str(game_id) for game_id in game_ids}
+    if not ids:
+        return 0
+    with session_factory() as db:
+        for league in ("nfl", "fbs"):
+            try:
+                upsert_scoreboard_events(db, league, fetch_day(league, date))
+            except Exception as exc:
+                print(f"publish_started_props {date} scoreboard {league} {type(exc).__name__}", flush=True)
+        db.flush()
+        rows = []
+        saved_entries = {}
+        for market in COUNTING_MARKETS:
+            entry = read_entry(market, "all", date, session=db) or {}
+            saved_entries[market] = entry
+            for row in entry.get("rows") or []:
+                if isinstance(row, dict) and str(row.get("game_id") or "") in ids:
+                    rows.append(row)
+        if rows:
+            apply_recorded_results(db, [], rows, fetch=_fetch_summary)
+        by_market = {}
+        for row in rows:
+            by_market.setdefault(row.get("market_id"), []).append(row)
+        for market, fresh in by_market.items():
+            for league in ("all", "nfl", "fbs"):
+                entry = saved_entries[market] if league == "all" else (read_entry(market, league, date, session=db) or {})
+                league_fresh = fresh if league == "all" else [row for row in fresh if row.get("league_id") == league]
+                write_entry(
+                    market,
+                    league,
+                    date,
+                    merge_prop_rows(entry.get("rows") or [], league_fresh, {row.get("game_id") for row in league_fresh}),
+                    session=db,
+                    scoring_signature=entry.get("scoring_signature"),
+                )
+        desk_rows = select_desk_props(rows)
         for league in ("all", "nfl", "fbs"):
-            write_entry(
-                market,
-                league,
-                date,
-                [r for r in rows if league == "all" or r["league_id"] == league],
-                session=db,
-                scoring_signature=signature,
-            )
-    return {"rows": len(all_rows), "published": publish(db, all_rows)["published"]}
+            chosen = desk_rows if league == "all" else [row for row in desk_rows if row.get("league_id") == league]
+            existing = saved_desk_props(db, league, date) or []
+            merged = merge_desk_calls(existing, chosen)
+            if merged:
+                store_desk_props(db, league, date, merged)
+        db.commit()
+        graded = sum(1 for row in rows if row.get("result") in {"win", "loss", "push", "void"})
+        print(f"publish_started_props {date} graded_rows={graded} desk={len(desk_rows)}", flush=True)
+        return graded
 
 
-def warm_and_publish(db):
+def _save_batch(market, date, chunk, prior, signature):
+    """Score one handful of games on a new connection. Retry once if that socket dies."""
+    from sqlalchemy.exc import OperationalError
+    from app.queries import list_props
+    from spe.props.board_cache import write_entry
+    from spe.publishing.ledger import publish
+    from spe.shadow.desk_ledger import freeze_desk_rows
+    import time
+
+    for attempt in (1, 2):
+        try:
+            with session_factory() as batch:
+                rows = list_props(batch, market, None, None, "all", date, game_ids=chunk or None)
+                freeze_desk_rows(batch, rows)
+                published = publish(batch, rows)["published"]
+                collected = [*prior, *rows]
+                for league in ("all", "nfl", "fbs"):
+                    write_entry(
+                        market,
+                        league,
+                        date,
+                        [r for r in collected if league == "all" or r["league_id"] == league],
+                        session=batch,
+                        scoring_signature=signature,
+                    )
+                batch.commit()
+                return rows, published
+        except OperationalError as exc:
+            print(f"publish_slate {date} {market} batch attempt {attempt} {type(exc).__name__}", flush=True)
+            time.sleep(2)
+    return None, 0
+
+
+def publish_slate(db, date, *, upcoming_only=False):
+    """Score a few games at a time and save. A dropped database connection cannot erase them."""
+    from app.queries import games_for_slate
+    from spe.props.board_cache import WARM_MARKETS
+    from spe.publishing.local_board import scoring_signature
+
+    signature = scoring_signature()
+    now = datetime.now(UTC)
+    game_ids = _board_game_ids(games_for_slate(db, date, "all"), now, upcoming_only=upcoming_only)
+    db.commit()
+    saved = 0
+    published = 0
+    failed = 0
+    batch = 6
+    for market in WARM_MARKETS:
+        collected: list = []
+        print(f"publish_slate {date} {market} start games={len(game_ids)}", flush=True)
+        chunks = [game_ids[i:i + batch] for i in range(0, len(game_ids), batch)] or [[]]
+        for index, chunk in enumerate(chunks, start=1):
+            if chunk == [] and game_ids:
+                continue
+            rows, count = _save_batch(market, date, chunk, collected, signature)
+            if rows is None:
+                failed += 1
+                print(f"publish_slate {date} {market} batch {index}/{len(chunks)} skipped", flush=True)
+                continue
+            collected.extend(rows)
+            published += count
+            print(f"publish_slate {date} {market} batch {index}/{len(chunks)} saved {len(rows)}", flush=True)
+        saved += len(collected)
+    return {"rows": saved, "published": published, "failed_batches": failed}
+
+
+def warm_and_publish(db, only_dates=None):
     from app.queries import games_for_slate, kickoff_day
 
     games = games_for_slate(db, None, "all")
     horizon = datetime.now(UTC) + timedelta(hours=48)
     dates = sorted({kickoff_day(g.kickoff_utc) for g in games if as_utc(g.kickoff_utc) <= horizon})
+    if only_dates is not None:
+        wanted = set(only_dates)
+        dates = [day for day in dates if day in wanted]
+    # The page opens on today. Save that slate before later days or a timeout.
+    today = kickoff_day(datetime.now(UTC))
+    if today in dates:
+        dates = [today, *[day for day in dates if day != today]]
     published = 0
     for date in dates:
         published += publish_slate(db, date)["published"]
-        db.commit()
-    return {"status": "ok", "dates": dates, "published": published}
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+    return {"status": "ok", "dates": dates, "published": published, "persisted": True}
+
+
+def publish_today(db):
+    """Write the games still on the homepage before any slow download starts."""
+    from app.queries import kickoff_day
+
+    day = kickoff_day(datetime.now(UTC))
+    result = publish_slate(db, day, upcoming_only=True)
+    status = "degraded" if result["failed_batches"] and not result["rows"] else "ok"
+    return {"status": status, "dates": [day], "persisted": True, **result}
 
 
 def inputs(db):
@@ -274,11 +624,13 @@ def refresh_saved_results(db):
     from zoneinfo import ZoneInfo
     from spe.models.player_td.desk_replay_results import dates_to_refresh
     today = now.astimezone(ZoneInfo("America/Chicago")).date()
-    dates = dates_to_refresh(db, today)
+    # The near window plus any older card that is still open, and the last ten
+    # days so a finished weekend is not skipped when its card looks closed.
+    dates = sorted(set(dates_to_refresh(db, today)) | {(today - timedelta(days=n)).isoformat() for n in range(10, -3, -1)})
     results = []
     for day in dates:
         try:
-            result = refresh_results(db, day)
+            result = refresh_results(db, day, cards_only=True)
             rows = saved_desk_props(db, "all", day) or []
             apply_recorded_results(db, [], rows, fetch=_fetch_summary)
             db.commit()
@@ -330,9 +682,22 @@ def settlement_shadow(db):
     return {"status": result.get("status") or "ok"}
 
 
+def settlement_started(db):
+    """Grade games that already kicked off before the older-day sweep starts."""
+    try:
+        return publish_started_props(db)
+    except Exception as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return {"status": "degraded", "error": type(exc).__name__}
+
+
 def settlement_operation(name):
     """One grading stage. A fresh process can release the previous stage's memory."""
     return {
+        "production_settlement_started": settlement_started,
         "production_settlement_results": settlement_results,
         "production_settlement_boxes": settlement_boxes,
         "production_settlement_ledger": settlement_ledger,
@@ -370,7 +735,7 @@ def production_cycle(lane):
         if not acquired:
             return {"status": "already_running", "lane": lane}
         names = {
-            "odds": ["production_pregame_availability", "production_odds", "production_spreads", "production_publish", "production_ats"],
+            "odds": ["production_publish", "production_pregame_availability", "production_odds", "production_spreads", "production_ats"],
             "inputs": ["production_inputs", "production_weather", "production_nflverse", "production_free_college"],
             "settlement": list(SETTLEMENT_STEPS),
             "touchdowns": ["production_touchdowns"],
@@ -386,17 +751,36 @@ def production_cycle(lane):
             from spe.models.ats.board_cache import refresh_board
             from spe.shadow.ats import capture_ats_predictions
 
-            # Shared credit ceiling is retained. Each committed stage is independently retryable.
+            # Save the scoreboard number before the first ATS pass. The paid
+            # feed can refuse a near-kickoff game, and that pass still needs a line.
+            try:
+                from spe.ingest.espn_spreads import store_public_spreads
+
+                with session_factory() as spread_db:
+                    store_public_spreads(spread_db)
+                    spread_db.commit()
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).warning("Public scoreboard spreads were not saved", exc_info=True)
+            # Save the board from prices already stored before downloading more.
+            # The cron kills this lane at its time limit. A download used to run
+            # first, so the publish step was killed and the homepage stayed empty.
             results = []
             errors = []
             from spe.ingest.public_availability import refresh_public_availability
-            for name, fn in [
-                ("production_pregame_availability", refresh_public_availability),
-                ("production_odds", ingest_odds_live),
-                ("production_spreads", lambda db: ingest_odds_spreads(db, max_events=12)),
-                ("production_publish", warm_and_publish),
-                ("production_ats", lambda db: (refresh_board(db), capture_ats_predictions(db))[1]),
-            ]:
+            steps = {
+                "production_publish": publish_today,
+                "production_pregame_availability": refresh_public_availability,
+                "production_odds": ingest_odds_live,
+                "production_spreads": lambda db: ingest_odds_spreads(db, max_events=12),
+                "production_ats": lambda db: (refresh_board(db), capture_ats_predictions(db))[1],
+            }
+            publish_passes = 0
+            for name in ODDS_LANE:
+                fn = warm_and_publish if name == "production_publish" and publish_passes else steps[name]
+                if name == "production_publish":
+                    publish_passes += 1
                 try:
                     results.append(run_step(name, fn))
                 except Exception as exc:

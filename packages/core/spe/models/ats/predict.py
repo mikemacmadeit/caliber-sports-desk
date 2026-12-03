@@ -66,6 +66,13 @@ FBS_GRADED_COVER_RATE = 0.524
 SPREAD_MIN_DISAGREEMENT = 7.0
 CLOSE_MIN_DISAGREEMENT = 1.0
 FBS_CLOSE_MAX = 3.0
+# The scoreboard fallback has no play-by-play, so its opinion is an
+# opponent-adjusted margin. A club with fewer than three prior games is an
+# unknown (an FCS opponent counts as average otherwise). A gap of a field
+# goal or more is the band this prior has not earned, so those stay off the card.
+SLATE_MIN_GAMES = 3
+SLATE_HOME_FIELD = 2.5
+SLATE_RIDGE = 10.0
 FBS_GRADED_COVER_LABEL = "Covered 52% of recent college games"
 # NFL holdout from 2024-09-01 with pre-kickoff Out/Doubtful counts: 53.7% of 681 games.
 # The same window without injuries covered 51.8%.
@@ -460,6 +467,21 @@ def restore_short_dog_we_liked(row: dict[str, Any]) -> dict[str, Any]:
         home_handicap=handicap,
     )
     return row
+
+
+def _clear_spread_pick(row: dict[str, Any]) -> None:
+    for key in (
+        "ats_side",
+        "ats_team",
+        "ats_line",
+        "ats_pick_label",
+        "ats_cover_margin",
+        "ats_probability",
+        "ats_basis",
+        "ats_pick_result",
+        "ats_locked",
+    ):
+        row[key] = None
 
 
 def attach_spread_pick(row: dict[str, Any]) -> dict[str, Any]:
@@ -916,6 +938,7 @@ def predict_upcoming_ats(
             "calibrator_status": bundle.calibrator_status,
             "research_bundle": bundle.to_dict(),
         }
+    rows = _add_open_slate(session, rows, leagues, now, summaries)
     rows.sort(key=lambda r: r["kickoff_utc"])
     return {
         "as_of": now.isoformat(),
@@ -932,6 +955,256 @@ def predict_upcoming_ats(
         "summaries": summaries,
         "rows": rows,
     }
+
+
+def _add_open_slate(
+    session: Session,
+    rows: list[dict[str, Any]],
+    leagues: list[str],
+    now: datetime,
+    summaries: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Put today's games on the card when the play model has no row for them.
+
+    The strength frame is empty when play-by-play is missing, and it drops a
+    club whose history is stored under a different id. Finished games from
+    today stay on the card so the close can be graded.
+    """
+    from zoneinfo import ZoneInfo
+
+    from spe.db.base import as_utc
+    from spe.db.models import Game
+
+    seen = {row.get("game_id") for row in rows}
+    horizon = now + timedelta(hours=36)
+    day_start = now.astimezone(ZoneInfo("America/Chicago")).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+    day_end = day_start + timedelta(days=1)
+    window_end = horizon if horizon > day_end else day_end
+    open_status = {"scheduled", "pre", "upcoming", "preview", "pregame"}
+    started_status = {"final", "in_progress"}
+    for league_id in leagues:
+        games = (
+            session.query(Game)
+            .filter(
+                Game.league_id == league_id,
+                Game.data_tier.in_(["upcoming", "historical"]),
+                Game.kickoff_utc >= day_start,
+                Game.kickoff_utc < window_end,
+            )
+            .all()
+        )
+        pending = []
+        for game in games:
+            kick = as_utc(game.kickoff_utc)
+            status = str(game.status or "").lower()
+            if game.game_id in seen or kick is None:
+                continue
+            if status in started_status and day_start <= kick < day_end:
+                pending.append(game)
+                continue
+            if kick <= now or kick > horizon or status not in open_status:
+                continue
+            pending.append(game)
+        if not pending:
+            continue
+        lines = _live_spread_lines(session, league_id)
+        by_game = {}
+        if not lines.empty:
+            by_game = {str(row.game_id): row for row in lines.itertuples(index=False)}
+        names = _team_names(session, league_id)
+        finals = _final_scores(session, league_id, now.year)
+        strength_cache: dict[str, tuple[dict[str, str], dict[str, float], dict[str, int]]] = {}
+        added = 0
+        for game in pending:
+            quote = by_game.get(game.game_id)
+            handicap = None if quote is None else _finite(getattr(quote, "spread_line", None))
+            home_price = None if quote is None else _score_int(getattr(quote, "home_spread_price", None))
+            away_price = None if quote is None else _score_int(getattr(quote, "away_spread_price", None))
+            book = None if quote is None else str(getattr(quote, "bookmaker_id", "") or "") or None
+            kick = as_utc(game.kickoff_utc)
+            if kick is None:
+                continue
+            cached = strength_cache.get(kick.isoformat())
+            if cached is None:
+                cached = _strength_before(finals, kick)
+                strength_cache[kick.isoformat()] = cached
+            records, ratings, counts = cached
+            home_games = counts.get(game.home_team_id, 0)
+            away_games = counts.get(game.away_team_id, 0)
+            margin = ratings.get(game.home_team_id, 0.0) - ratings.get(game.away_team_id, 0.0)
+            margin += 0.0 if game.neutral_site else SLATE_HOME_FIELD
+            market_margin = None if handicap is None else -handicap
+            home_name = names.get(game.home_team_id, game.home_team_id)
+            away_name = names.get(game.away_team_id, game.away_team_id)
+            total = 52.0 if league_id == "fbs" else 44.0
+            win = normal_cover_probs(margin, 0.0, 14.0)
+            pick = choose_ats_pick(
+                predicted_margin=margin,
+                home_handicap=handicap,
+                p_home_cover=float(win["p_home_cover"]),
+                p_away_cover=float(win["p_away_cover"]),
+                home_team=home_name,
+                away_team=away_name,
+                raw_margin=margin,
+                market_margin=market_margin,
+                home_record=records.get(game.home_team_id),
+                away_record=records.get(game.away_team_id),
+            )
+            row = {
+                "game_id": game.game_id,
+                "league_id": league_id,
+                "kickoff_utc": kick.isoformat(),
+                "game_status": str(game.status or "scheduled").lower(),
+                "home_score": _score_int(game.home_score),
+                "away_score": _score_int(game.away_score),
+                "pick_result": None,
+                "home_team_id": game.home_team_id,
+                "away_team_id": game.away_team_id,
+                "home_team": home_name,
+                "away_team": away_name,
+                "home_record": records.get(game.home_team_id),
+                "away_record": records.get(game.away_team_id),
+                "sportsbook": book,
+                "quote_source_class": "live_book" if book else "none",
+                "spread_line": handicap,
+                "home_handicap": handicap,
+                "market_home_margin": market_margin,
+                "spread_source_kind": "sportsbook_handicap" if handicap is not None else None,
+                "home_spread_price": home_price,
+                "away_spread_price": away_price,
+                "predicted_margin": margin,
+                "predicted_home_score": (total + margin) / 2.0,
+                "predicted_away_score": (total - margin) / 2.0,
+                "p_home_cover": float(win["p_home_cover"]),
+                "p_away_cover": float(win["p_away_cover"]),
+                "p_push": float(win["p_push"]),
+                "margin_sigma": 14.0,
+                "model_vs_market": None if handicap is None else margin + handicap,
+                "favored_side": pick["favored_side"],
+                "favored_side_line": pick["pick_line"],
+                "pick_label": pick["pick_label"],
+                "pick_team": pick["pick_team"],
+                "pick_line": pick["pick_line"],
+                "pick_market": pick["pick_market"],
+                "pick_probability": pick["p_cover"],
+                "pick_chance_label": None,
+                "pick_edge_points": None if handicap is None else margin + handicap,
+                "cover_prob_kind": "straight_up",
+                "p_cover": pick["p_cover"],
+                "price_american": None,
+                "break_even": None,
+                "expected_value": None,
+                "confidence": 0.35,
+                "sample_size": float(min(home_games, away_games)),
+                "projection_withheld": False,
+                "warnings": ["slate_without_play_model", "opponent_adjusted", "research_unvalidated"],
+                "model_version_id": f"ats-slate-sos-{league_id}",
+                "pipeline_version": PIPELINE_VERSION,
+                "cohort_version": CLEAN_PROSPECTIVE_COHORT,
+                "eligibility": "ineligible",
+                "cover_probs_enabled": False,
+                "research_only": True,
+                "play_enabled": False,
+                "data_tier": "research",
+                "factors": {},
+            }
+            row["pick_result"] = grade_displayed_pick(
+                status=row["game_status"],
+                home_score=row["home_score"],
+                away_score=row["away_score"],
+                pick_market="straight_up",
+                favored_side=row["favored_side"],
+                home_handicap=row["home_handicap"],
+            )
+            if home_games >= SLATE_MIN_GAMES and away_games >= SLATE_MIN_GAMES:
+                attach_spread_pick(row)
+            if row.get("ats_basis") != "score":
+                _clear_spread_pick(row)
+            rows.append(row)
+            seen.add(game.game_id)
+            added += 1
+        if added:
+            summaries[league_id] = {
+                **summaries.get(league_id, {}),
+                "status": "ok",
+                "slate_rows": added,
+                "n": int(summaries.get(league_id, {}).get("n") or 0) + added,
+            }
+    return rows
+
+
+def _final_scores(session: Session, league_id: str, year: int) -> list[tuple[Any, ...]]:
+    from sqlalchemy import text
+
+    return list(
+        session.execute(
+            text(
+                """
+                SELECT game_id, kickoff_utc, home_team_id, away_team_id,
+                       home_score, away_score, neutral_site
+                FROM games
+                WHERE league_id = :lg
+                  AND status = 'final'
+                  AND home_score IS NOT NULL
+                  AND away_score IS NOT NULL
+                  AND season_id LIKE :season
+                """
+            ),
+            {"lg": league_id, "season": f"{league_id}-{year}%"},
+        ).fetchall()
+    )
+
+
+def _adjusted_ratings(played: list[tuple[str, str, float, bool]]) -> dict[str, float]:
+    """Team strength from pre-kickoff margins, shrunk toward the league average.
+
+    Beating a team that itself loses to everyone counts for less than beating
+    a team that wins. One blowout cannot produce a 50-point rating.
+    """
+    teams = sorted({team for home, away, _margin, _neutral in played for team in (home, away)})
+    if not teams:
+        return {}
+    index = {team: i for i, team in enumerate(teams)}
+    design = np.zeros((len(played), len(teams)))
+    target = np.zeros(len(played))
+    for i, (home, away, margin, neutral) in enumerate(played):
+        design[i, index[home]] = 1.0
+        design[i, index[away]] = -1.0
+        target[i] = margin - (0.0 if neutral else SLATE_HOME_FIELD)
+    normal = design.T @ design
+    normal.flat[:: len(teams) + 1] += SLATE_RIDGE
+    coef = np.linalg.solve(normal, design.T @ target)
+    return {team: float(coef[index[team]]) for team in teams}
+
+
+def _strength_before(
+    finals: list[tuple[Any, ...]], kick: datetime
+) -> tuple[dict[str, str], dict[str, float], dict[str, int]]:
+    """Records, opponent-adjusted ratings, and game counts from before this kickoff."""
+    from spe.db.base import as_utc
+
+    wins: dict[str, int] = {}
+    losses: dict[str, int] = {}
+    count: dict[str, int] = {}
+    played: list[tuple[str, str, float, bool]] = []
+    for _game_id, when, home, away, home_score, away_score, neutral in finals:
+        started = as_utc(when)
+        if started is None or started >= kick:
+            continue
+        home_id, away_id = str(home), str(away)
+        margin = float(home_score) - float(away_score)
+        played.append((home_id, away_id, margin, bool(neutral)))
+        count[home_id] = count.get(home_id, 0) + 1
+        count[away_id] = count.get(away_id, 0) + 1
+        if home_score > away_score:
+            wins[home_id] = wins.get(home_id, 0) + 1
+            losses[away_id] = losses.get(away_id, 0) + 1
+        elif away_score > home_score:
+            wins[away_id] = wins.get(away_id, 0) + 1
+            losses[home_id] = losses.get(home_id, 0) + 1
+    teams = set(wins) | set(losses) | set(count)
+    records = {team_id: f"{wins.get(team_id, 0)}-{losses.get(team_id, 0)}" for team_id in teams}
+    return records, _adjusted_ratings(played), count
 
 
 def _live_spread_lines(session: Session, league_id: str) -> pd.DataFrame:
