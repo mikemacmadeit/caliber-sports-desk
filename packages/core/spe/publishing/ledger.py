@@ -38,19 +38,25 @@ def record_frozen_desk_picks(db):
     from spe.db.models import DeskDecision
     from spe.props.game_picks import _public_pick
 
-    latest: dict[str, tuple[datetime, DeskDecision]] = {}
-    for decision in db.query(DeskDecision).all():
+    # One pass, then drop each row. Loading every saved decision at once
+    # exceeded the 512 MB worker before a single pick was copied.
+    latest: dict[str, tuple[datetime, dict]] = {}
+    for decision in db.query(DeskDecision).yield_per(50):
         payload = decision.payload or {}
-        kick = as_utc(payload.get("kickoff_utc"))
+        game_id = decision.game_id
         decided = as_utc(decision.decided_at)
+        db.expunge(decision)
+        kick = as_utc(payload.get("kickoff_utc"))
         if kick is None or decided is None or decided >= kick:
             continue
-        current = latest.get(decision.game_id)
+        # A later pass replaces an earlier pick. Keep the newest row only.
+        source = payload.get("row")
+        kept = source if isinstance(source, dict) else None
+        current = latest.get(game_id)
         if current is None or decided >= current[0]:
-            latest[decision.game_id] = (decided, decision)
+            latest[game_id] = (decided, kept)
     written = 0
-    for game_id, (decided, decision) in latest.items():
-        source = (decision.payload or {}).get("row")
+    for game_id, (decided, source) in latest.items():
         if not isinstance(source, dict) or not source.get("player_id") or source.get("book_price") is None:
             continue
         if str(source.get("market_id") or "") != "anytime_td":
