@@ -289,7 +289,7 @@ def _merge_saved(live: list[dict[str, Any]], saved: list[dict[str, Any]]) -> lis
         current = merged[slot]
         if current.get("units") is None and row.get("units") is not None:
             current["units"] = row["units"]
-        if not _has_price(current.get("detail")) and _has_price(row.get("detail")):
+        if not _detail_has_price(current.get("detail")) and _detail_has_price(row.get("detail")):
             current["detail"] = row["detail"]
         if current.get("result") in {None, "", "pending"} and row.get("result") not in {None, "", "pending"}:
             current["result"] = row["result"]
@@ -304,7 +304,7 @@ def _pick_key(row: dict[str, Any]) -> tuple[str, str]:
     return ("id", str(row.get("pick_id") or ""))
 
 
-def _has_price(detail: Any) -> bool:
+def _detail_has_price(detail: Any) -> bool:
     return any(ch.isdigit() for ch in str(detail or ""))
 
 

@@ -102,7 +102,7 @@ export default async function AnytimeTdPage({
           {days ? (
             <DayStrip today={days.today} dates={days.dates} selected={selected} basePath="/anytime-td" league={league} explicitDates />
           ) : null}
-          {days && selected > days.today && !days.dates.includes(selected) ? (
+          {days && !days.dates.includes(selected) ? (
             <EmptyDay
               selected={selected}
               today={days.today}

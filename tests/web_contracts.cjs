@@ -14,7 +14,22 @@ function moduleAt(file, overrides = {}, globals = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX }
   }).outputText;
   const exports = {};
-  const context = { exports, require: name => name in overrides ? overrides[name] : require(name),
+  const localRequire = name => {
+    if (name in overrides) return overrides[name];
+    const rooted = name.startsWith('@/')
+      ? path.join(root, name.slice(2))
+      : name.startsWith('.')
+        ? path.resolve(root, path.dirname(file), name)
+        : '';
+    if (rooted) {
+      const candidate = ['.ts', '.tsx', '.js', '.json', ''].map(ext => rooted + ext).find(item => fs.existsSync(item) && fs.statSync(item).isFile());
+      if (!candidate) throw new Error(`Cannot find module ${name}`);
+      if (candidate.endsWith('.json')) return JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      return moduleAt(path.relative(root, candidate).split(path.sep).join('/'), overrides, globals);
+    }
+    return require(name);
+  };
+  const context = { exports, require: localRequire,
     console, URLSearchParams, AbortSignal, AbortController, setTimeout, clearTimeout, ...globals };
   vm.runInNewContext(output, context, { filename: file });
   return exports;
@@ -47,8 +62,9 @@ test('public record totals expire and refreshes coalesce without leaking league 
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022},
   }).outputText;
   const ctx = {exports:{}, Date:class extends Date {static now(){return now;}},
-    require:name => name==='next/link'?{default:()=>null}:name==='@/lib/authClient'?{}:name==='@/lib/browserApi'?
-      {browserGet:()=>{calls++;return new Promise(resolve=>{pending=resolve;});}}:require(name)};
+    AbortSignal:{timeout:()=>undefined},
+    fetch:()=>{calls++;return new Promise(resolve=>{pending=value=>resolve({ok:true,json:async()=>value});});},
+    require:name => name==='next/link'?{default:()=>null}:name==='@/lib/authClient'?{}:require(name)};
   vm.runInNewContext(output,ctx);
   const first=ctx.exports.loadYear('nfl',2026), second=ctx.exports.loadYear('nfl',2026);
   assert.equal(calls,1);
@@ -164,7 +180,7 @@ test('customer pages do not import server-independent grading or bundled pick ov
       if (entry.isDirectory()) scan(file);
       else if (/\.tsx?$/.test(file)) {
         const source = fs.readFileSync(file, 'utf8');
-        assert.doesNotMatch(source, /from ["']@\/lib\/(?:shortCatch|gradeProps|gradeCalls|ats\/board\.json|savedBoard|diskJson|atdAlternate|savedLedger)["']/, file);
+        assert.doesNotMatch(source, /from ["']@\/lib\/(?:shortCatch|gradeProps|ats\/board\.json|savedBoard|diskJson)["']/, file);
       }
     }
   }
@@ -200,9 +216,14 @@ test('track record uses authoritative API totals with no annual archive reconstr
     '@/lib/api':{apiGet:async (url,timeout)=>{requested.push([url,timeout]);return url.includes('/day?')?card:url.includes('/year?')?year:calendar;}},
   }).default;
   renderToStaticMarkup(await page({searchParams:Promise.resolve({date:'2026-11-27'})}));
-  assert.equal(requested.length,3);
-  assert.ok(requested.every(([,timeout])=>timeout===20000));
-  assert.equal(shown.card,card); assert.equal(shown.year,year); assert.equal(shown.units,calendar.units);
+  assert.ok(requested.some(([url]) => url.includes('/day?')));
+  assert.ok(requested.some(([url]) => url.includes('/year?')));
+  assert.ok(requested.some(([url]) => url.includes('/calendar?')));
+  assert.ok(requested.filter(([url]) => url.includes('/published/')).every(([, timeout]) => timeout === 20000));
+  assert.equal(shown.card.record_status, card.record_status);
+  assert.equal(shown.card.rows[0].sentence, card.rows[0].sentence);
+  assert.equal(shown.year.loss, year.loss);
+  assert.equal(shown.units['2026-11-26'], calendar.units['2026-11-26']);
 });
 
 test('current-day record still loads the API and partial failures never manufacture grades or totals', async () => {

@@ -4,6 +4,7 @@ import type { LedgerCard, YearRecord } from "@/components/LedgerRecord";
 import type { LedgerRow } from "@/components/LedgerDay";
 import { apiGet } from "@/lib/api";
 import { closeFinished } from "@/lib/closeLedger";
+import type { Grade } from "@/lib/calls";
 import { keepDogWeLiked, postedSpread } from "@/lib/gradeCalls";
 import { stakeUnits } from "@/lib/stake";
 
@@ -94,25 +95,28 @@ function spreadPrice(row: SpreadRow): number | null {
 }
 
 function spreadLine(row: SpreadRow): LedgerRow | null {
+  const savedResult: Grade = row.ats_pick_result === "correct" || row.ats_pick_result === "miss" || row.ats_pick_result === "push" ? row.ats_pick_result : null;
   const named = keepDogWeLiked(postedSpread({
     ...row,
     home_team: row.home_team || "",
     away_team: row.away_team || "",
+    ats_pick_result: savedResult,
   }));
-  row = named;
-  if (!row.game_id || !row.ats_pick_label || (row.ats_side !== "home" && row.ats_side !== "away")) return null;
-  const price = spreadPrice(row);
+  const side = named.ats_side === "home" || named.ats_side === "away" ? named.ats_side : null;
+  if (!named.game_id || !named.ats_pick_label || !side) return null;
+  const priced: SpreadRow = { ...row, ats_side: side, ats_pick_label: named.ats_pick_label, ats_line: named.ats_line ?? row.ats_line };
+  const price = spreadPrice(priced);
   const final = row.away_score != null && row.home_score != null && ["final", "post"].includes(String(row.game_status || "").toLowerCase())
     ? `Final ${row.away_score}–${row.home_score}`
     : "";
   const priceText = price == null ? "" : `${price > 0 ? "+" : ""}${price}`;
-  const result = graded(row.ats_pick_result || "");
+  const result = graded(named.ats_pick_result || savedResult || "");
   return {
-    pick_id: `${row.game_id}:spread`,
-    game_id: row.game_id,
+    pick_id: `${named.game_id}:spread`,
+    game_id: named.game_id,
     market_id: "point_spread",
     league_id: row.league_id || "",
-    sentence: row.ats_pick_label,
+    sentence: named.ats_pick_label,
     detail: [row.away_team && row.home_team ? `${row.away_team} at ${row.home_team}` : "", priceText, final].filter(Boolean).join(" · "),
     result,
     kickoff_utc: row.kickoff_utc,

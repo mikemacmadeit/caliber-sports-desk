@@ -17,7 +17,8 @@ const mocked = {
   '@/lib/days': {},
   '@/lib/browserApi': {},
   '@/lib/atdDeskTakes': {deskPickReason: () => 'Recorded pregame comparison'},
-  '@/lib/format': {kickoffParts: () => ({day:'Nov 14',time:'11:00 AM'}), pct: p => `${Math.round(p*100)}%`, american: p => p == null ? '—' : p > 0 ? `+${p}` : String(p)},
+  '@/lib/format': {kickoffDate: () => 'Nov 14', kickoffParts: () => ({day:'Nov 14',time:'11:00 AM'}), pct: p => `${Math.round(p*100)}%`, american: p => p == null ? '—' : p > 0 ? `+${p}` : String(p)},
+  '@/lib/stake': {stakeUnits: () => 1},
   '@/lib/teams': {presentTeam: () => ({abbr:'TEST'})},
 };
 const context = {exports: {}, require: name => mocked[name] || require(name)};
