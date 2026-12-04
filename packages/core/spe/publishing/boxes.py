@@ -154,14 +154,19 @@ def ingest(db, fetch=_fetch_summary, *, reconcile_limit=5, game_ids=None):
     if game_ids is not None:
         pending = db.query(PublishedPick).filter(PublishedPick.game_id.in_(game_ids)).all()
     games = {r.game_id for r in pending}
-    written = failed = 0
+    written = failed = unmapped = 0
     for gid in games:
         game = db.get(Game, gid)
         if not game or game.status not in {"final", "post"}:
             continue
         event_id = _espn_event_id(db, game)
+        if not event_id:
+            # No ESPN event is mapped to this game. Nothing to fetch, so it is a
+            # data gap rather than an outage: report it without degrading the step.
+            unmapped += 1
+            continue
         try:
-            payload = fetch(game.league_id, event_id) if event_id else None
+            payload = fetch(game.league_id, event_id)
         except Exception:
             payload = None
         if not payload:
@@ -196,5 +201,5 @@ def ingest(db, fetch=_fetch_summary, *, reconcile_limit=5, game_ids=None):
     db.flush()
     if archive_ids:
         write(cursor_key, {"after": archive_ids[-1]}, db=db)
-    return {"status": "degraded" if failed else "ok", "written": written, "failed_games": failed,
+    return {"status": "degraded" if failed else "ok", "written": written, "failed_games": failed, "unmapped_games": unmapped,
             "reconciled_archive_games": len(archive_ids)}
