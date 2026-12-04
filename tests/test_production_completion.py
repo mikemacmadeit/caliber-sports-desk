@@ -66,6 +66,24 @@ def test_old_results_are_refetched_in_bounded_rotation(db, monkeypatch):
     assert len(seen) == 2
 
 
+def test_a_final_game_with_no_espn_event_is_a_data_gap_not_an_outage(db, monkeypatch):
+    from spe.publishing import boxes
+    from test_publication_pipeline import seed, row, NOW
+    from spe.publishing.ledger import publish
+
+    game = seed(db)
+    publish(db, [row()], NOW)
+    db.flush()
+    game.status = "final"
+    game.kickoff_utc = NOW - timedelta(days=1)
+    db.flush()
+    monkeypatch.setattr(boxes, "_espn_event_id", lambda *_: None)
+    result = boxes.ingest(db, fetch=lambda *_: pytest.fail("No event means nothing to fetch"), reconcile_limit=0)
+    assert result["status"] == "ok"
+    assert result["unmapped_games"] == 1
+    assert result["failed_games"] == 0
+
+
 def test_reconciliation_can_be_disabled_without_external_reads(db):
     from spe.publishing.boxes import ingest
     assert ingest(db, fetch=lambda *_: pytest.fail("No games should be fetched"), reconcile_limit=0)["written"] == 0
