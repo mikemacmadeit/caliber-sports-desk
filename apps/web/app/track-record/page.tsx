@@ -24,12 +24,18 @@ export default async function TrackRecordPage({
     apiGet<{ units: Record<string, number>; records?: Record<string, string> }>(`/v1/published/calendar?month=${month}&league=${league}`, 20000).catch(() => null),
     apiGet<YearRecord>(`/v1/published/year?year=${selected.slice(0, 4)}&league=${league}`, 20000).catch(() => null),
   ]);
-  const marked = calendar
-    ? await marksForMonth(month, league, calendar.units ?? {}, loaded, selected)
-    : { units: {} as Record<string, number>, records: {} as Record<string, string>, card: loaded };
+  // The month and year overlays fan out over many days. Give them one shared
+  // budget and fall back to the official API numbers, so the page still renders
+  // inside the serverless time limit instead of dropping the connection.
+  const fallbackMarks = { units: (calendar?.units ?? {}) as Record<string, number>, records: {} as Record<string, string>, card: loaded };
+  const dates = loaded?.dates ?? [];
+  const [marked, yearRecord] = await Promise.all([
+    calendar
+      ? budget(marksForMonth(month, league, calendar.units ?? {}, loaded, selected), fallbackMarks, OVERLAY_BUDGET_MS)
+      : Promise.resolve(fallbackMarks),
+    budget(completeYear(year, dates, league, slateToday()), year, OVERLAY_BUDGET_MS),
+  ]);
   const card = marked.card;
-  const dates = card?.dates ?? loaded?.dates ?? [];
-  const yearRecord = await completeYear(year, dates, league, slateToday());
 
   return (
     <div className="space-y-8">
@@ -49,6 +55,25 @@ export default async function TrackRecordPage({
       <LedgerRecord month={month} selected={selected} league={league} title={`${when.weekday} · ${when.monthDay}`} card={card} units={marked.units} records={{ ...(calendar?.records ?? {}), ...marked.records }} year={yearRecord} />
     </div>
   );
+}
+
+const OVERLAY_BUDGET_MS = 6000;
+
+// Resolve with the fallback if the work is not done within the budget.
+function budget<T>(work: Promise<T>, fallback: T, ms: number): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
 }
 
 function leagueHref(league: string, date: string, month: string) {
