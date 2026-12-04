@@ -51,12 +51,26 @@ def kickoff_day(kickoff: datetime) -> str:
     return aware.astimezone(SLATE_TZ).date().isoformat()
 
 
+PLACEHOLDER_NAMES = {"", "tbd", "tba", "unknown"}
+
+
+def club_name_token(value: object) -> str:
+    """A club name with punctuation removed. A placeholder such as TBD is not a club."""
+    token = re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+    return "" if token in PLACEHOLDER_NAMES else token
+
+
 def _club_token(team_id: str, teams: dict[str, Team] | None) -> str:
-    """One token per club. A display name beats a provider-specific id."""
+    """One token per club. A display name beats a provider-specific id.
+
+    A placeholder name (TBD) falls back to the id, so two unrelated TBD games
+    on one day never look like the same matchup.
+    """
     team = teams.get(team_id) if teams else None
     name = getattr(team, "name", None) if team is not None else None
-    if isinstance(name, str) and name.strip():
-        return re.sub(r"[^a-z0-9]", "", name.lower())
+    token = club_name_token(name)
+    if token:
+        return token
     if teams:
         links = linked_team_ids(teams.get(team_id)) or {team_id}
         team_id = sorted(links, key=_team_sort_key)[0]
@@ -344,10 +358,6 @@ def exclude_non_canonical_tiers() -> tuple[str, ...]:
     return ("demo", ALIAS_TIER, "historical", "season")
 
 
-def _club_name(value: object) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
-
-
 def _record_games(record: object) -> int:
     if not isinstance(record, str) or "-" not in record:
         return 0
@@ -362,8 +372,8 @@ def _record_games(record: object) -> int:
 
 def board_matchup_key(row: dict[str, Any]) -> tuple[str, str, tuple[str, str]] | None:
     """Same clubs on the same Chicago slate day, whatever id the provider used."""
-    home = _club_name(row.get("home_team"))
-    away = _club_name(row.get("away_team"))
+    home = club_name_token(row.get("home_team"))
+    away = club_name_token(row.get("away_team"))
     kick = row.get("kickoff_utc")
     if not home or not away or not kick:
         return None

@@ -6,6 +6,7 @@
     "apps/web"
   ],
   "scripts": {
+    "dev": "npm run dev -w web",
     "web": "npm run dev -w web",
     "web:build": "npm run build -w web",
     "web:typecheck": "tsc --noEmit -p apps/web/tsconfig.json",

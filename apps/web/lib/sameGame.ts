@@ -5,9 +5,12 @@ import { kickoffDate } from "@/lib/format";
 import type { TeamMarkInfo } from "@/lib/teams";
 
 const ABBR_CANON: Record<string, string> = { LA: "LAR", WSH: "WAS", JAC: "JAX" };
+const PLACEHOLDER = new Set(["", "tbd", "tba", "unknown"]);
 
+/** A club name with punctuation removed. TBD is a placeholder, not a club. */
 function club(value: string | null | undefined): string {
-  return (value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const token = (value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return PLACEHOLDER.has(token) ? "" : token;
 }
 
 function gamesPlayed(record: string | null | undefined): number {
@@ -17,6 +20,7 @@ function gamesPlayed(record: string | null | undefined): number {
   return parts.reduce((sum, part) => sum + part, 0);
 }
 
+/** Null when either club is still a placeholder, so unrelated TBD games never merge. */
 function matchupKey(league: string, kickoff: string, home: string, away: string): string | null {
   const left = club(home);
   const right = club(away);

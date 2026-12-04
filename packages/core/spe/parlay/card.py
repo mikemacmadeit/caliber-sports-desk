@@ -8,7 +8,6 @@ game. Two anytime touchdowns in one game still need a shared-draw joint.
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -368,10 +367,9 @@ def _price_still_posted(row: dict[str, Any], now: datetime) -> bool:
 
 
 def _matchup_clubs(leg: dict[str, Any]) -> tuple[str, str] | None:
-    def club(value: object) -> str:
-        return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+    from spe.identity.games import club_name_token
 
-    names = tuple(sorted(name for name in (club(leg.get("player_name")), club(leg.get("opponent"))) if name))
+    names = tuple(sorted(name for name in (club_name_token(leg.get("player_name")), club_name_token(leg.get("opponent"))) if name))
     if len(names) != 2:
         return None
     return names
