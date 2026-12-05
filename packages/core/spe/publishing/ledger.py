@@ -407,14 +407,25 @@ def _ledger_days(db, dates, league):
     """
     dates = sorted(set(dates))
     result = {}
+    if not dates:
+        return result
+    # Spread rows and team names are small and shared by every card batch.
+    # Fetch them once per request, without caching across official corrections.
+    start, _ = _day_bounds(dates[0])
+    _, end = _day_bounds(dates[-1])
+    spreads = defaultdict(list)
+    for row in ats_history(db, league, limit=None, start=start, end=end)["rows"]:
+        spreads[_slate_day(row.get("kickoff_utc"))].append(row)
+    team_aliases = _ledger_team_aliases(db)
     # Detailed TD cards include substantial evidence. A whole year's raw cards
     # must not be resident for every simultaneous track-record request.
     for start in range(0, len(dates), 14):
-        result.update(_ledger_range(db, dates[start:start + 14], league))
+        result.update(_ledger_range(db, dates[start:start + 14], league,
+                                    spreads=spreads, team_aliases=team_aliases))
     return result
 
 
-def _ledger_range(db, dates, league):
+def _ledger_range(db, dates, league, *, spreads, team_aliases):
     from copy import deepcopy
     from sqlalchemy import select
     from spe.db.models import BoardSnapshot
@@ -428,10 +439,6 @@ def _ledger_range(db, dates, league):
     for row in _picks_in_range(db, league, start, end):
         if row.get("market_id") != "anytime_td":
             published[_slate_day(row.get("kickoff_utc"))].append(row)
-    spreads = defaultdict(list)
-    for row in ats_history(db, league, limit=None, start=start, end=end)["rows"]:
-        spreads[_slate_day(row.get("kickoff_utc"))].append(row)
-
     keys = {day_card_key(day, league): day for day in dates}
     cards = {}
     for saved in db.scalars(select(BoardSnapshot).where(BoardSnapshot.key.in_(keys))):
@@ -443,7 +450,6 @@ def _ledger_range(db, dates, league):
         _refresh_card_grades(db, combined)
     now = datetime.now(UTC)
     result = {}
-    team_aliases = _ledger_team_aliases(db)
     for day in dates:
         card = _withhold_current_absences(db, cards[day], now) if day in cards else {}
         rows = _ledger_rows([], [], published[day] + spreads[day] + _scorer_rows(card))
