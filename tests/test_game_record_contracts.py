@@ -213,3 +213,30 @@ def test_worker_captures_exact_refreshed_board_without_second_prediction(db,monk
     result = refresh_and_capture_ats(db,NOW)
     assert result["written"] == result["moneylines_published"] == 1
     assert db.get(BoardSnapshot,"ats").payload["rows"][0]["ats_side"] == "away"
+
+
+@pytest.mark.parametrize("targeted", [False, True])
+def test_game_publications_do_not_enter_player_box_ingestion(db, monkeypatch, targeted):
+    from spe.db.models import Player, PublishedStat
+    from spe.publishing import boxes
+
+    game, payload = board(db)
+    assert publish_moneylines(db, payload, now=NOW) == 1
+    game.status = "final"
+    game.home_score, game.away_score = 28, 24
+    db.flush()
+    monkeypatch.setattr(boxes, "_espn_event_id", lambda *_: "event")
+    options = {"game_ids": [game.game_id]} if targeted else {}
+    empty = boxes.ingest(db, fetch=lambda *_: pytest.fail("Game-only picks need no player box"), **options)
+    assert empty["written"] == empty["reconciled_archive_games"] == 0
+
+    db.add(Player(player_id="espn:123", name="Runner", position="RB", position_group="RB"))
+    db.add(PublishedPick(pick_id="prop", game_id=game.game_id, league_id=game.league_id,
+        market_id="rushing_yards", published_at=NOW, kickoff_utc=game.kickoff_utc,
+        snapshot={"player_id": "espn:123", "player_name": "Runner", "side": "over", "line": 60.5}))
+    db.flush()
+    official = {"boxscore": {"players": [{"statistics": [{"name": "rushing", "labels": ["YDS", "TD"],
+        "athletes": [{"athlete": {"id": "123", "displayName": "Runner"}, "stats": ["80", "1"]}]}]}]}}
+    assert boxes.ingest(db, fetch=lambda *_: official, **options)["written"] == 2
+    assert db.get(PublishedStat, f"{game.game_id}|espn:123|rushing_yards").actual == 80
+    assert {stat.player_id for stat in db.query(PublishedStat)} == {"espn:123"}

@@ -132,19 +132,24 @@ def ingest(db, fetch=_fetch_summary, *, reconcile_limit=5, game_ids=None):
     """
     from spe.publishing.store import read, write
 
+    # Game selections settle from official scores and have no player identity.
+    # Keep them out of every player-box query, including archive rotation.
+    player_id = PublishedPick.snapshot["player_id"].as_string()
+    player_pick = player_id.is_not(None) & (player_id != "")
     cutoff = datetime.now(UTC) - timedelta(days=7)
     cursor_key = "operations:published-box-reconciliation"
     archive_ids = []
     if game_ids is None and reconcile_limit > 0:
         cursor = (read(cursor_key, db=db) or {}).get("after", "")
         archive = db.query(PublishedPick.game_id).join(Game, Game.game_id == PublishedPick.game_id).filter(
-            PublishedPick.kickoff_utc < cutoff, Game.status.in_(("final", "post")),
+            player_pick, PublishedPick.kickoff_utc < cutoff, Game.status.in_(("final", "post")),
         ).distinct()
         archive_ids = [r[0] for r in archive.filter(PublishedPick.game_id > cursor).order_by(PublishedPick.game_id).limit(min(reconcile_limit, 100))]
         if not archive_ids and cursor:
             archive_ids = [r[0] for r in archive.order_by(PublishedPick.game_id).limit(min(reconcile_limit, 100))]
     pending = (
         db.query(PublishedPick)
+        .filter(player_pick)
         .filter(or_(~db.query(PublishedResult.pick_id).filter(
                         PublishedResult.pick_id == PublishedPick.pick_id).exists(),
                     PublishedPick.kickoff_utc >= cutoff,
@@ -152,7 +157,7 @@ def ingest(db, fetch=_fetch_summary, *, reconcile_limit=5, game_ids=None):
         .all()
     )
     if game_ids is not None:
-        pending = db.query(PublishedPick).filter(PublishedPick.game_id.in_(game_ids)).all()
+        pending = db.query(PublishedPick).filter(player_pick, PublishedPick.game_id.in_(game_ids)).all()
     games = {r.game_id for r in pending}
     written = failed = unmapped = 0
     for gid in games:
