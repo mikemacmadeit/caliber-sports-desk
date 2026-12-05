@@ -248,6 +248,27 @@ test('current-day record still loads the API and partial failures never manufact
   assert.equal(shown.card.rows[0].result,'pending');
 });
 
+test('a half-yard published prop does not block the real desk line for that game', async () => {
+  const days=moduleAt('lib/days.ts'); let shown;
+  const page=moduleAt('app/track-record/page.tsx',{
+    'next/link':{default:({children})=>React.createElement('span',{},children)},
+    '@/components/PageHeader':{PageHeader:()=>null},
+    '@/components/LedgerRecord':{LedgerRecord:props=>{shown=props;return null;}},
+    '@/lib/days':{...days,slateToday:()=> '2026-12-03'},
+    '@/lib/api':{apiGet:async url=>{
+      if(url.includes('/day?')) return {record_status:'saved_pregame',rows:[{pick_id:'p1',game_id:'nfl:g',market_id:'rushing_yards',sentence:'Matthew Stafford over 0.5 rushing yards',result:'pending',units:null}],dates:['2026-12-03']};
+      if(url.includes('/calendar?')) return {units:{}};
+      if(url.includes('/year?')) return {year:'2026',days:0,win:0,loss:0,push:0,pending:0,units:0,priced:0,markets:[]};
+      if(url.includes('/v1/ats?')) return {rows:[]};
+      if(url.includes('/v1/props/desk?')) return {calls:[{outcome_id:'o1',game_id:'nfl:g',market_id:'rushing_yards',pick:'Kenneth Walker III over 58.5 rushing yards',player_name:'Kenneth Walker III',book_price:-140,bookmaker:'BetMGM',line:58.5,side:'over',kickoff_utc:'2026-12-04T01:15:00Z'}]};
+      return null;
+    }},
+  }).default;
+  renderToStaticMarkup(await page({searchParams:Promise.resolve({date:'2026-12-03'})}));
+  assert.equal(shown.card.rows.some(row=>/Stafford/.test(row.sentence)), false);
+  assert.ok(shown.card.rows.some(row=>/Kenneth Walker III over 58\.5/.test(row.sentence)));
+});
+
 test('ledger opens on today and fills the selected day from the live board', async () => {
   const days=moduleAt('lib/days.ts'); let shown; const requested=[];
   const page=moduleAt('app/track-record/page.tsx',{

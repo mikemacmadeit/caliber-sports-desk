@@ -53,7 +53,30 @@ type PropCall = {
   book_price?: number | null;
   bookmaker?: string | null;
   actual?: number | null;
+  line?: number | null;
+  side?: string | null;
 };
+
+/** A half-yard or one-catch line is not a counting prop on the ledger. */
+function isTrivialProp(row: {
+  market_id?: string | null;
+  line?: number | null;
+  side?: string | null;
+  sentence?: string | null;
+  pick?: string | null;
+}): boolean {
+  if (!row.market_id || !PROP_MARKETS.has(row.market_id)) return false;
+  let line = typeof row.line === "number" ? row.line : null;
+  let side = String(row.side || "").toLowerCase();
+  if (line == null || (side !== "over" && side !== "under")) {
+    const match = String(row.sentence || row.pick || "").match(/\b(over|under)\s+(\d+(?:\.\d+)?)\b/i);
+    if (!match) return false;
+    side = match[1].toLowerCase();
+    line = Number(match[2]);
+  }
+  if (side === "over" && line < 1.5) return true;
+  return side === "under" && line <= 1.5;
+}
 
 function american(value: unknown): number | null {
   const price = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
@@ -126,6 +149,7 @@ function spreadLine(row: SpreadRow): LedgerRow | null {
 
 function propLine(call: PropCall): LedgerRow | null {
   if (!call.pick || !call.market_id || !PROP_MARKETS.has(call.market_id)) return null;
+  if (isTrivialProp(call)) return null;
   const price = american(call.book_price);
   const priceText = price == null ? "" : `${price > 0 ? "+" : ""}${price}`;
   const actual = call.actual == null ? "" : `Actual ${call.actual}`;
@@ -144,7 +168,8 @@ function propLine(call: PropCall): LedgerRow | null {
 }
 
 function completeCard(card: LedgerCard | null, spreads: SpreadRow[], calls: PropCall[]): LedgerCard {
-  const rows = [...(card?.rows ?? [])];
+  // Drop half-yard published props so a real desk line can occupy that game.
+  const rows = [...(card?.rows ?? [])].filter((row) => !isTrivialProp(row));
   const games = new Set(rows.filter((row) => row.market_id === "point_spread").map((row) => row.game_id));
   const sentences = new Set(rows.map((row) => row.sentence));
   const counted = new Set(rows.filter((row) => PROP_MARKETS.has(row.market_id) && row.game_id).map((row) => row.game_id));
