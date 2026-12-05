@@ -147,7 +147,7 @@ def test_ats_day_archive_keeps_started_selection(db):
     assert card["rows"][0]["record_status"] == "saved_pregame"
 
 
-def test_the_average_score_card_is_rebuilt_after_kickoff(db):
+def test_even_an_old_average_score_card_stays_immutable_after_kickoff(db):
     from spe.models.ats.board_cache import archive_days, keep_finished_spreads, load_board
     from app.queries import kickoff_day
 
@@ -177,12 +177,12 @@ def test_the_average_score_card_is_rebuilt_after_kickoff(db):
     archive_days(db, {"as_of": (now - timedelta(hours=4)).isoformat(), "rows": [old]}, now=now - timedelta(hours=4))
     db.commit()
     rebuilt = keep_finished_spreads({"rows": [old]}, {"rows": [fresh]})
-    assert rebuilt["rows"][0]["ats_pick_label"] == "Florida -14"
+    assert rebuilt["rows"][0]["ats_pick_label"] == "Florida -49.5"
     archive_days(db, {"as_of": now.isoformat(), "rows": [fresh]}, now=now)
     db.commit()
     card = load_board(db, date=kickoff_day(kickoff))
-    assert card["rows"][0]["ats_pick_label"] == "Florida -14"
-    assert card["rows"][0]["model_version_id"] == "ats-slate-sos-fbs"
+    assert card["rows"][0]["ats_pick_label"] == "Florida -49.5"
+    assert card["rows"][0]["model_version_id"] == "ats-slate-fbs"
 
 
 def test_compact_td_card_preserves_explanation_but_omits_feature_matrix():

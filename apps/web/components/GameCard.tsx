@@ -6,6 +6,10 @@ import { cToF, kickoffParts, mpsToMph } from "@/lib/format";
 import { presentTeam } from "@/lib/teams";
 
 export function GameCard({ game, featured = false }: { game: SlateGame; featured?: boolean }) {
+  const live = ["in_progress", "halftime", "live"].includes(game.status);
+  const final = ["final", "post"].includes(game.status);
+  const changed = ["canceled", "cancelled", "postponed", "delayed", "suspended"].includes(game.status);
+  const status = game.status === "halftime" ? "Halftime" : live ? "Live" : final ? "Final" : changed ? game.status[0].toUpperCase() + game.status.slice(1) : "Next kickoff";
   const away = presentTeam(game.away);
   const home = presentTeam(game.home);
   const when = kickoffParts(game.kickoff_utc);
@@ -36,18 +40,13 @@ export function GameCard({ game, featured = false }: { game: SlateGame; featured
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {featured ? (
-              <span className={game.status === "in_progress" ? "kicker kicker-signal" : "kicker"}>
-                {game.status === "in_progress" ? "Live" : game.status === "final" ? "Final" : "Next kickoff"}
+              <span className={live ? "kicker kicker-signal" : "kicker"}>
+                {status}
               </span>
             ) : null}
-            {game.status === "in_progress" && !featured ? (
-              <span className="font-mono text-xs text-signal">Live</span>
-            ) : null}
-            {game.status === "final" && !featured ? (
-              <span className="font-mono text-xs text-mute">Final</span>
-            ) : null}
+            {!featured && (live || final || changed) ? <span className={`font-mono text-xs ${live ? "text-signal" : "text-mute"}`}>{status}</span> : null}
             <LeagueBadge league={game.league_id} />
-            {game.status === "final" ? null : <TierChip tier={game.data_tier} />}
+            {live || final || changed ? null : <TierChip tier={game.data_tier} />}
             {game.conference ? (
               <span className="font-mono text-xs text-mute">{game.conference}</span>
             ) : null}
@@ -118,7 +117,7 @@ function MatchDivider({ game, featured = false }: { game: SlateGame; featured?: 
 }
 
 function finalScore(game: SlateGame) {
-  if (game.status !== "final" || game.away_score == null || game.home_score == null) return null;
+  if (!["final", "post", "in_progress", "halftime", "live"].includes(game.status) || game.away_score == null || game.home_score == null) return null;
   return `${game.away_score}–${game.home_score}`;
 }
 

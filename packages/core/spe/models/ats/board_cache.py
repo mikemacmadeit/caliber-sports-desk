@@ -74,85 +74,31 @@ def is_fresh(payload: dict[str, Any], *, ttl_sec: int = TTL_SEC, now: datetime |
     return age is not None and age <= ttl_sec
 
 
-# The average-score card. A started game saved from it is rebuilt once, with the
-# current model, then the side locks again.
-_AVERAGE_SCORE_MODELS = {"ats-slate-fbs", "ats-slate-nfl"}
-
-
-def _average_score_pick(row: dict[str, Any]) -> bool:
-    return row.get("model_version_id") in _AVERAGE_SCORE_MODELS
-
-
-_LOCKED_SPREAD_KEYS = (
-    "ats_side",
-    "ats_team",
-    "ats_line",
-    "ats_pick_label",
-    "ats_cover_margin",
-    "ats_probability",
-    "ats_basis",
-    "ats_locked",
-)
-
-
 def _started(status: object) -> bool:
-    return str(status or "").lower() in {"final", "in_progress"}
+    return str(status or "").lower() in {"final", "post", "in_progress", "canceled", "cancelled"}
 
 
-def keep_finished_spreads(previous: dict[str, Any] | None, payload: dict[str, Any]) -> dict[str, Any]:
-    """A rebuild can change the margin. It cannot take a started game's spread off the card."""
-    from spe.models.ats.predict import grade_displayed_pick, lays_points_with_fewer_wins
+def keep_finished_spreads(previous: dict[str, Any] | None, payload: dict[str, Any], *, now=None) -> dict[str, Any]:
+    """Keep every saved game selection and quote once kickoff has passed."""
+    from spe.db.base import as_utc
+    from spe.models.ats.predict import apply_recorded_result
 
-    if not previous:
-        return payload
-    saved: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {}
-    for row in previous.get("rows") or []:
-        if row.get("ats_side") not in {"home", "away"} or not row.get("ats_pick_label"):
+    now = as_utc(now) or datetime.now(UTC)
+    saved = {str(r.get("game_id")): r for r in (previous or {}).get("rows", [])}
+    for index, row in enumerate(payload.get("rows", [])):
+        old = saved.get(str(row.get("game_id")))
+        if old is None:
             continue
-        kept = {key: row.get(key) for key in _LOCKED_SPREAD_KEYS}
-        kept["ats_locked"] = True
-        saved[str(row.get("game_id"))] = (str(row.get("game_status") or ""), kept, row)
-    for row in payload.get("rows") or []:
-        prior = saved.get(str(row.get("game_id")))
-        if prior is None:
+        kick = as_utc(old.get("kickoff_utc"))
+        if not (_started(old.get("game_status")) or _started(row.get("game_status")) or (kick and kick <= now)):
             continue
-        previous_status, kept, previous_row = prior
-        if not (_started(previous_status) or _started(row.get("game_status"))):
-            continue
-        if _average_score_pick(previous_row):
-            continue
-        if (
-            previous_row.get("ats_basis") == "number"
-            and lays_points_with_fewer_wins(previous_row)
-            and row.get("ats_side") in {"home", "away"}
-            and row.get("ats_pick_label")
-        ):
-            if str(previous_status).lower() == "final":
-                row["game_status"] = "final"
-            row["ats_pick_result"] = grade_displayed_pick(
-                status=row.get("game_status"),
-                home_score=row.get("home_score"),
-                away_score=row.get("away_score"),
-                pick_market="spread",
-                favored_side=row.get("ats_side"),
-                home_handicap=row.get("home_handicap"),
-            )
-            continue
-        row.update(kept)
-        if str(previous_status).lower() == "final":
-            row["game_status"] = "final"
-        line = row.get("ats_line")
-        side = row.get("ats_side")
-        if line is not None and side in {"home", "away"}:
-            row["home_handicap"] = float(line) if side == "home" else -float(line)
-        row["ats_pick_result"] = grade_displayed_pick(
-            status=row.get("game_status"),
-            home_score=row.get("home_score"),
-            away_score=row.get("away_score"),
-            pick_market="spread",
-            favored_side=side,
-            home_handicap=row.get("home_handicap"),
-        )
+        # Probability, sportsbook, odds and side belong to the same saved pick.
+        # New calculations can only supply the official game status and scores.
+        kept = dict(old)
+        if kept.get("ats_line") is not None and kept.get("ats_side") in {"home", "away"}:
+            kept["home_handicap"] = kept["ats_line"] if kept["ats_side"] == "home" else -kept["ats_line"]
+        payload["rows"][index] = apply_recorded_result(kept, status=row.get("game_status"),
+            home_score=row.get("home_score"), away_score=row.get("away_score"))
     return payload
 
 
@@ -208,8 +154,7 @@ def archive_days(session, payload, now=None):
         for row in rows:
             old = previous.get(row["game_id"])
             started = bool(old) and as_utc(old["kickoff_utc"]) <= now
-            rebuilt = started and _average_score_pick(old) and old.get("model_version_id") != row.get("model_version_id")
-            if started and not rebuilt:
+            if started:
                 continue
             stamp = as_utc(payload.get("board_cached_at") or payload.get("as_of"))
             previous[row["game_id"]] = {**row, "saved_at": stamp.isoformat() if stamp else None,

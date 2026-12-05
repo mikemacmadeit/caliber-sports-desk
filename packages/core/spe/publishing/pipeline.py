@@ -543,9 +543,12 @@ def settlement_boxes(db):
 
 def settlement_published(db):
     from spe.publishing.boxes import ingest as ingest_published_boxes
+    from spe.accounts.saved_results import refresh_saved_stats
 
     published = ingest_published_boxes(db) or {}
-    return {"status": published.get("status") or "ok"}
+    saved = refresh_saved_stats(db)
+    return {"status": "degraded" if saved.get("status") == "degraded" else published.get("status") or "ok",
+            "published": published, "saved_selections": saved}
 
 
 def settlement_frozen(db):
@@ -644,8 +647,7 @@ def production_cycle(lane):
         if lane == "odds":
             from spe.ingest.odds_live import ingest_odds_live
             from spe.ingest.odds_spreads import ingest_odds_spreads
-            from spe.models.ats.board_cache import refresh_board
-            from spe.shadow.ats import capture_ats_predictions
+            from spe.shadow.ats import refresh_and_capture_ats
 
             # Save the scoreboard number before the first ATS pass. The paid
             # feed can refuse a near-kickoff game, and that pass still needs a line.
@@ -670,7 +672,7 @@ def production_cycle(lane):
                 "production_pregame_availability": refresh_public_availability,
                 "production_odds": ingest_odds_live,
                 "production_spreads": lambda db: ingest_odds_spreads(db, max_events=12),
-                "production_ats": lambda db: (refresh_board(db), capture_ats_predictions(db))[1],
+                "production_ats": refresh_and_capture_ats,
             }
             publish_passes = 0
             for name in ODDS_LANE:
@@ -689,7 +691,8 @@ def production_cycle(lane):
             # releases each provider's buffers before the next feed.
             return _run_named_steps(names, input_operation, "worker.input_step")
         if lane == "touchdowns":
-            return run_step("production_touchdowns", refresh_touchdown_cards)
+            from worker.touchdown_lane import refresh_isolated
+            return run_step("production_touchdowns", refresh_isolated)
         # Production cron uses worker.settlement_lane instead, so this process
         # is not still loaded when a grading stage starts.
         return _run_named_steps(list(SETTLEMENT_STEPS), settlement_operation, "worker.settlement_step")

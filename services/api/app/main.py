@@ -622,7 +622,8 @@ def prop_picks(league: League = Query(default="all"), date: IsoDay | None = None
     degraded = bool(games) and any(entries.get(market) is None for market in WARM_MARKETS)
     return {"date": selected, "league": league, "games_on_slate": len(games), "degraded": degraded,
             "picks": current_picks(session, rows),
-            "day": day_picks(session, league, selected),
+            "day": [pick for pick in day_picks(session, league, selected)
+                    if pick.get("market_id") not in {"moneyline", "point_spread"}],
             "note": "Published research opportunities. The day's card stays up after the price window closes and is graded when the result is recorded.",
             "disclaimer": disclaimer()}
 

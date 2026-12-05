@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -16,282 +16,142 @@ from spe.models.ats.research_bundle import CLEAN_PROSPECTIVE_COHORT, PIPELINE_VE
 from spe.models.ats.spread_contract import classify_spread_source, to_home_handicap
 
 
-def capture_ats_predictions(session: Session, now: datetime | None = None) -> dict[str, Any]:
-    """Freeze corrected research predictions before kickoff under the clean cohort version.
-
-    - Does not rewrite legacy freezes.
-    - One clean_prospective freeze per game (live book preferred).
-    - Consensus quotes stored as consensus_research, excluded from clean ATS evaluation.
-    - Rows without valid cover probs are not frozen.
-    """
-    now = now or datetime.now(UTC)
-    payload = predict_upcoming_ats(session, now=now, include_simulation=False)
+def capture_ats_predictions(session: Session, now: datetime | None = None, *, payload=None) -> dict[str, Any]:
+    """Freeze the displayed spread with the probability and quote for that same side."""
+    import math
+    from spe.publishing.game_records import SPREAD_SELECTION_CONTRACT, current_quotes, valid_price, publish_moneylines
+    now = as_utc(now) or datetime.now(UTC)
+    payload = payload if payload is not None else predict_upcoming_ats(session, now=now, include_simulation=False)
+    rows = payload.get("rows") or []
+    stamp = as_utc(payload.get("as_of") or payload.get("board_cached_at"))
+    if stamp is None or stamp > now or now-stamp > timedelta(hours=2):
+        return {"status":"stale_board", "written":0, "moneylines_published":0, "skipped":len(rows)}
+    game_ids = {r["game_id"] for r in rows}
+    # Serialize freezes for the same games on PostgreSQL; price provenance and
+    # the first qualifying selection cannot race across overlapping workers.
+    games = {g.game_id:g for g in session.query(Game).filter(Game.game_id.in_(game_ids)).with_for_update()}
+    existing = {p.game_id for p in session.query(AtsPrediction.game_id).filter(
+        AtsPrediction.game_id.in_(game_ids),
+        AtsPrediction.components["selection_contract"].as_string() == SPREAD_SELECTION_CONTRACT)}
+    quotes = current_quotes(session, game_ids, now)
     written = unchanged = skipped = 0
-    written_clean = written_consensus = 0
-
-    existing = {
-        (
-            r.game_id,
-            r.bookmaker_id,
-            r.side,
-            round(float(r.spread_line), 3),
-            r.model_version_id,
-            r.odds_tick_id,
-        )
-        for r in session.query(AtsPrediction).all()
-    }
-    # Unique-game gate for clean cohort: at most one clean freeze per game_id+cohort.
-    clean_games_existing = {
-        r.game_id
-        for r in session.query(AtsPrediction).all()
-        if (r.components or {}).get("cohort_version") == CLEAN_PROSPECTIVE_COHORT
-        and (r.components or {}).get("eligibility") == "clean_prospective"
-    }
-
-    # Prefer live_book over consensus when both appear for the same game.
-    ranked = sorted(
-        payload.get("rows") or [],
-        key=lambda r: 0 if r.get("quote_source_class") == "live_book" else 1,
-    )
-
-    for row in ranked:
-        kickoff = as_utc(datetime.fromisoformat(str(row["kickoff_utc"]).replace("Z", "+00:00")))
-        if kickoff is not None and kickoff <= now:
-            skipped += 1
-            continue
-        if row.get("p_cover") is None or not row.get("cover_probs_enabled"):
-            skipped += 1
-            continue
-        if row.get("home_handicap") is None and row.get("spread_line") is None:
-            skipped += 1
-            continue
-
-        eligibility = row.get("eligibility") or "ineligible"
-        if eligibility == "ineligible":
-            skipped += 1
-            continue
-
-        if eligibility == "clean_prospective" and row["game_id"] in clean_games_existing:
+    for row in rows:
+        game = games.get(row["game_id"])
+        kick = as_utc(game.kickoff_utc) if game else None
+        side, line, probability = row.get("ats_side"), row.get("ats_line"), row.get("ats_probability")
+        if row["game_id"] in existing:
             unchanged += 1
             continue
-
-        side = row["favored_side"]
-        book = row.get("sportsbook") or "consensus"
-        handicap = row.get("home_handicap")
-        if handicap is None:
-            kind = classify_spread_source(str(book))
-            if kind == "unknown":
-                kind = (
-                    "nflverse_margin_forecast"
-                    if "consensus" in str(book).lower()
-                    else "sportsbook_handicap"
-                )
-            handicap = to_home_handicap(float(row["spread_line"]), source_kind=kind)
-        side_line = float(handicap) if side == "home" else float(-handicap)
-        key = (row["game_id"], book, side, round(side_line, 3), row["model_version_id"], None)
-        if key in existing:
-            unchanged += 1
+        if (not game or not kick or kick <= now or game.data_tier == "demo"
+            or as_utc(row.get("kickoff_utc")) != kick
+            or game.status not in {"scheduled", "pre", "preview", "pregame", "upcoming"}
+            or side not in {"home", "away"} or row.get("projection_withheld")
+            or not isinstance(line, (int,float)) or not math.isfinite(line)
+            or not isinstance(probability, (int,float)) or not math.isfinite(probability) or not 0 < probability < 1
+            or not row.get("cover_probs_enabled")):
+            skipped += 1
             continue
-
-        quote_obs = now.isoformat()
-        session.add(
-            AtsPrediction(
-                ats_id=new_id(),
-                game_id=row["game_id"],
-                league_id=row["league_id"],
-                home_team_id=row["home_team_id"],
-                away_team_id=row["away_team_id"],
-                bookmaker_id=book,
-                market_id="point_spread",
-                side=side,
-                spread_line=side_line,
-                price_american=row.get("price_american"),
-                odds_tick_id=None,
-                predicted_margin=float(row["predicted_margin"]),
-                predicted_home_score=float(row["predicted_home_score"]),
-                predicted_away_score=float(row["predicted_away_score"]),
-                p_cover=float(row["p_cover"]),
-                p_push=float(row.get("p_push") or 0.0),
-                margin_sigma=float(row["margin_sigma"]),
-                model_vs_market=row.get("model_vs_market"),
-                expected_value=row.get("expected_value"),
-                model_version_id=row["model_version_id"],
-                predicted_at=now,
-                data_quality_status="research",
-                confidence=float(row.get("confidence") or 0.5),
-                warnings=list(row.get("warnings") or []),
-                components={
-                    "factors": row.get("factors") or {},
-                    "p_home_cover": row.get("p_home_cover"),
-                    "p_away_cover": row.get("p_away_cover"),
-                    "home_handicap": float(handicap),
-                    "spread_line_raw": row.get("spread_line"),
-                    "spread_source_kind": row.get("spread_source_kind"),
-                    "market_home_margin": row.get("market_home_margin"),
-                    "spread_contract": "nflverse_L_v1",
-                    "pipeline_version": row.get("pipeline_version") or PIPELINE_VERSION,
-                    "cohort_version": row.get("cohort_version") or CLEAN_PROSPECTIVE_COHORT,
-                    "eligibility": eligibility,
-                    "quote_source_class": row.get("quote_source_class"),
-                    "quote_observed_at": quote_obs,
-                    "prediction_input_cutoff": now.isoformat(),
-                    "research_bundle": row.get("research_bundle") or {},
-                    "home_spread_price": row.get("home_spread_price"),
-                    "away_spread_price": row.get("away_spread_price"),
-                    "freshness": "pregame_capture",
-                },
-                research_only=True,
-                play_enabled=False,
-            )
-        )
-        existing.add(key)
+        price = row.get(f"{side}_spread_price")
+        tick = next((t for o,t in quotes if o.game_id == game.game_id and o.market_id == "point_spread"
+            and o.side == side and o.line is not None and abs(o.line-line) < 1e-8
+            and t.price_american == price and t.bookmaker_id == row.get("sportsbook") and valid_price(price)), None)
+        if tick is None:
+            skipped += 1
+            continue
+        display = {k:row.get(k) for k in ("ats_side", "ats_line", "ats_team", "ats_pick_label", "ats_probability",
+            "ats_basis", "ats_cover_margin", "home_handicap", "home_spread_price", "away_spread_price", "sportsbook")}
+        home_h = float(line) if side == "home" else -float(line)
+        session.add(AtsPrediction(ats_id=new_id(), game_id=game.game_id, league_id=game.league_id,
+            home_team_id=game.home_team_id, away_team_id=game.away_team_id, bookmaker_id=tick.bookmaker_id,
+            market_id="point_spread", side=side, spread_line=float(line), price_american=int(price), odds_tick_id=tick.tick_id,
+            predicted_margin=float(row["predicted_margin"]), predicted_home_score=float(row["predicted_home_score"]),
+            predicted_away_score=float(row["predicted_away_score"]), p_cover=float(probability),
+            p_push=float(row.get("ats_push_probability") or 0), margin_sigma=float(row["margin_sigma"]),
+            model_vs_market=row.get("model_vs_market"), expected_value=float(probability)*(american_to_decimal(price))-1,
+            model_version_id=row["model_version_id"], predicted_at=now, data_quality_status="research",
+            confidence=float(row.get("confidence") or .5), warnings=list(row.get("warnings") or []),
+            components={"selection_contract":SPREAD_SELECTION_CONTRACT, "display_selection":display,
+                "home_handicap":home_h, "spread_contract":"nflverse_L_v1", "pipeline_version":PIPELINE_VERSION,
+                "cohort_version":CLEAN_PROSPECTIVE_COHORT, "eligibility":"clean_prospective",
+                "quote_source_class":"live_book", "quote_observed_at":as_utc(tick.observed_at).isoformat(),
+                "prediction_input_cutoff":now.isoformat(), "research_bundle":row.get("research_bundle") or {},
+                "home_spread_price":row.get("home_spread_price"), "away_spread_price":row.get("away_spread_price")},
+            research_only=True, play_enabled=False))
+        existing.add(game.game_id)
         written += 1
-        if eligibility == "clean_prospective":
-            written_clean += 1
-            clean_games_existing.add(row["game_id"])
-        else:
-            written_consensus += 1
     session.flush()
-    return {
-        "status": "ok",
-        "written": written,
-        "written_clean_prospective": written_clean,
-        "written_consensus_research": written_consensus,
-        "unchanged": unchanged,
-        "skipped": skipped,
-        "cohort_version": CLEAN_PROSPECTIVE_COHORT,
-        "pipeline_version": PIPELINE_VERSION,
-        "research_only": True,
-        "play_enabled": False,
-        "as_of": now.isoformat(),
-        "research_bundles": payload.get("research_bundles"),
-    }
+    moneylines = publish_moneylines(session, payload, now=now)
+    return {"status":"ok", "written":written, "written_clean_prospective":written,
+        "written_consensus_research":0, "moneylines_published":moneylines, "unchanged":unchanged,
+        "skipped":skipped, "cohort_version":CLEAN_PROSPECTIVE_COHORT, "pipeline_version":PIPELINE_VERSION,
+        "research_only":True, "play_enabled":False, "as_of":now.isoformat()}
+
+
+def refresh_and_capture_ats(session, now=None):
+    """Capture the exact board run shown to customers, then retain its published terms."""
+    from spe.models.ats.board_cache import refresh_board, archive_days
+    from spe.publishing.store import write
+    from spe.publishing.game_records import retain_published_choices
+    payload = refresh_board(session)
+    now = as_utc(now) or datetime.now(UTC)
+    result = capture_ats_predictions(session, now=now, payload=payload)
+    retain_published_choices(session, payload)
+    write("ats", payload, session)
+    archive_days(session, payload, now=now)
+    return result
 
 
 def settle_ats_predictions(session: Session, now: datetime | None = None) -> dict[str, Any]:
-    """Grade frozen ATS predictions after finals. Never modifies prediction rows."""
-    now = now or datetime.now(UTC)
-    settled = voided = skipped = 0
-    settled_clean = 0
-    open_rows = (
-        session.query(AtsPrediction)
-        .filter(~session.query(AtsSettlement.ats_id).filter(
-            AtsSettlement.ats_id == AtsPrediction.ats_id).exists())
-        .all()
-    )
-    for pred in open_rows:
-        game = session.get(Game, pred.game_id)
-        if game is None:
-            session.add(
-                AtsSettlement(
-                    settlement_id=new_id(),
-                    ats_id=pred.ats_id,
-                    result="void",
-                    settled_at=now,
-                    official_source="missing_game",
-                    void_reason="game_row_missing",
-                    evidence={},
-                )
-            )
-            voided += 1
-            continue
-        if game.status != "final" or game.home_score is None or game.away_score is None:
+    """Append corrected official outcomes without rewriting any frozen prediction."""
+    from spe.db.models import AtsCorrection
+    from spe.shadow.ats_results import result_query
+    from spe.publishing.game_records import grade_game_pick, valid_price
+    now = as_utc(now) or datetime.now(UTC)
+    settled = corrected = voided = skipped = settled_clean = 0
+    for pred, original, correction, game in result_query(session).yield_per(200):
+        previous = correction or original
+        result, margin = grade_game_pick(game, pred.side, pred.spread_line)
+        mapped = "cover" if result == "win" else result
+        if mapped == "pending" and previous is None:
             skipped += 1
             continue
-        margin = float(game.home_score - game.away_score)
-        comps = pred.components or {}
-        if comps.get("home_handicap") is not None:
-            home_h = float(comps["home_handicap"])
-            grading_note = "components.home_handicap"
-        elif comps.get("spread_contract") == "nflverse_L_v1" and comps.get("spread_line_raw") is not None:
-            kind = comps.get("spread_source_kind") or classify_spread_source(pred.bookmaker_id)
-            if kind == "unknown":
-                kind = (
-                    "nflverse_margin_forecast"
-                    if pred.bookmaker_id and "consensus" in str(pred.bookmaker_id).lower()
-                    else "sportsbook_handicap"
-                )
-            home_h = to_home_handicap(float(comps["spread_line_raw"]), source_kind=kind)
-            grading_note = "converted_from_spread_line_raw"
-        elif comps.get("home_spread_line") is not None:
-            raw = float(comps["home_spread_line"])
-            kind = classify_spread_source(pred.bookmaker_id)
-            if kind == "unknown":
-                kind = (
-                    "nflverse_margin_forecast"
-                    if pred.bookmaker_id and "consensus" in str(pred.bookmaker_id).lower()
-                    else "sportsbook_handicap"
-                )
-            home_h = to_home_handicap(raw, source_kind=kind)
-            grading_note = "legacy_home_spread_line_converted"
+        profit = None if mapped == "pending" or not valid_price(pred.price_american) else (
+            american_to_decimal(pred.price_american)-1 if mapped == "cover" else -1.0 if mapped == "loss" else 0.0)
+        values = dict(result=mapped, home_score=game.home_score, away_score=game.away_score,
+            actual_margin=float(game.home_score-game.away_score) if margin is not None else None,
+            settled_at=now, official_source="games.status" if mapped in {"void", "pending"} else "games.final_score",
+            void_reason=game.status if mapped == "void" else None, flat_stake_return=profit,
+            evidence={"side":pred.side, "spread_line":pred.spread_line, "grading_note":"immutable_published_line",
+                "eligibility":(pred.components or {}).get("eligibility"), "cohort_version":(pred.components or {}).get("cohort_version")})
+        if previous is not None:
+            fields = ("result", "home_score", "away_score", "actual_margin", "flat_stake_return")
+            if all(getattr(previous,key) == values[key] for key in fields):
+                continue
+            session.add(AtsCorrection(ats_id=pred.ats_id, **values))
+            corrected += 1
         else:
-            home_h = float(pred.spread_line if pred.side == "home" else -pred.spread_line)
-            grading_note = "derived_from_side_spread_line"
-        # The saved Fanatics quote dropped the half point. Grade the posted +4.5. The pick row stays as saved.
-        if pred.game_id == "nfl:2026_12_NYG_IND":
-            home_h = 4.5
-            grading_note = "posted_colts_plus_4_5"
-        result = grade_side(margin, home_h, pred.side)
-        mapped = {"cover": "cover", "loss": "loss", "push": "push"}[result]
-        stake_return = None
-        if pred.price_american is not None:
-            if mapped == "push":
-                stake_return = 0.0
-            elif mapped == "cover":
-                stake_return = float(american_to_decimal(int(pred.price_american)) - 1.0)
-            else:
-                stake_return = -1.0
-        session.add(
-            AtsSettlement(
-                settlement_id=new_id(),
-                ats_id=pred.ats_id,
-                result=mapped,
-                home_score=int(game.home_score),
-                away_score=int(game.away_score),
-                actual_margin=margin,
-                settled_at=now,
-                official_source="games.final_score",
-                evidence={
-                    "home_handicap": home_h,
-                    "grading_note": grading_note,
-                    "side": pred.side,
-                    "predicted_margin": pred.predicted_margin,
-                    "p_cover": pred.p_cover,
-                    "cohort_version": comps.get("cohort_version"),
-                    "eligibility": comps.get("eligibility"),
-                    "spread_contract_note": (
-                        "Outcome grading uses corrected handicap orientation. "
-                        "Legacy p_cover values remain as originally frozen."
-                    ),
-                },
-                flat_stake_return=stake_return,
-            )
-        )
-        settled += 1
-        if comps.get("eligibility") == "clean_prospective":
+            session.add(AtsSettlement(settlement_id=new_id(), ats_id=pred.ats_id, **values))
+            settled += 1
+        if mapped == "void":
+            voided += 1
+        if (pred.components or {}).get("eligibility") == "clean_prospective":
             settled_clean += 1
     session.flush()
-    return {
-        "status": "ok",
-        "settled": settled,
-        "settled_clean_prospective": settled_clean,
-        "voided": voided,
-        "skipped_open": skipped,
-        "as_of": now.isoformat(),
-        "research_only": True,
-        "play_enabled": False,
-    }
+    return {"status":"ok", "settled":settled, "corrected":corrected, "settled_clean_prospective":settled_clean,
+        "voided":voided, "skipped_open":skipped, "as_of":now.isoformat(), "research_only":True, "play_enabled":False}
 
 
 def ats_track_record(session: Session, league_id: str | None = None) -> dict[str, Any]:
-    q = session.query(AtsPrediction, AtsSettlement).join(
-        AtsSettlement, AtsSettlement.ats_id == AtsPrediction.ats_id
-    )
+    from spe.shadow.ats_results import result_query
+    q = result_query(session)
     if league_id:
         q = q.filter(AtsPrediction.league_id == league_id)
     rows = q.all()
     by_bucket: dict[str, Any] = {}
-    for pred, settle in rows:
+    for pred, original, correction, game in rows:
+        settle = correction or original
+        if settle is None:
+            continue
         comps = pred.components or {}
         eligibility = comps.get("eligibility") or "legacy_excluded"
         cohort = comps.get("cohort_version") or "legacy_pre_contract"

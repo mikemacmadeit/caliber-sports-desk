@@ -30,6 +30,7 @@ def test_spread_shortlist_ranks_the_larger_edge():
             ats_cover_margin=3.2,
             ats_pick_label="Big +7",
             pick_probability=0.58,
+            pick_market="spread",
         ),
         _spread(
             game_id="flat",
@@ -51,6 +52,15 @@ def test_spread_chance_uses_the_cover_not_the_moneyline():
         date="2026-11-14",
     )
     assert picked[0]["pick_probability"] == 0.57
+
+
+def test_legacy_win_probabilities_never_become_cover_probabilities():
+    from spe.desk.best_bets import _cover_chance
+    row = _spread(ats_side="home", pick_market="straight_up", pick_probability=.8, p_cover=.8, p_home_cover=.8)
+    assert _cover_chance(row) is None
+    assert _cover_chance({**row, "spread_probability_contract": "home_handicap_v1", "p_home_cover": .53}) == .53
+    assert _cover_chance({**row, "ats_probability": .56}) == .56
+    assert _cover_chance({**row, "pick_market": "spread", "pick_probability": 0}) == 0
 
 
 def test_a_cover_is_not_graded_as_a_straight_up_loss():

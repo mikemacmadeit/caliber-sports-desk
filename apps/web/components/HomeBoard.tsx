@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MatchupLockup } from "@/components/MatchupLockup";
 import { percent } from "@/components/PlayFigures";
 import { TeamMark } from "@/components/TeamMark";
-import { browserGet } from "@/lib/browserApi";
+import { matchingSpread } from "@/lib/spreadIdentity";
 import { useWatchlist } from "@/lib/useWatchlist";
 import { useBoardResource } from "@/lib/useBoardResource";
 import { findBookmark } from "@/lib/bookmarkIdentity";
@@ -15,7 +15,6 @@ import { kickoffParts, marketLabel } from "@/lib/format";
 import { club, clubFromName, presentTeam, type Club } from "@/lib/teams";
 import { playHref, propFact, scoreFact, spreadFact } from "@/lib/playFact";
 import {
-  matchGrade,
   money,
   profitDollars,
   slipId,
@@ -39,6 +38,7 @@ type SpreadPlay = {
   book_price?: number | null;
   ats_probability?: number | null;
   pick_probability?: number | null;
+  pick_market?: string | null;
   predicted_margin?: number | null;
   ats_pick_result?: string | null;
 };
@@ -53,6 +53,7 @@ type PricePlay = {
   pick?: string | null;
   market_id?: string | null;
   line?: number | null;
+  side?: string | null;
   book_price?: number | null;
   bookmaker?: string | null;
   kickoff_utc?: string | null;
@@ -85,6 +86,7 @@ type AtsRow = {
   predicted_margin?: number | null;
   ats_pick_label?: string | null;
   ats_pick_result?: string | null;
+  spread_probability_contract?: string | null;
 };
 
 type ScorePlay = {
@@ -121,20 +123,12 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
   const scope = `league=${encodeURIComponent(league)}&date=${encodeURIComponent(date)}`;
   const bets = useBoardResource<Card>(`/v1/best-bets?${scope}`);
   const ats = useBoardResource<{ rows?: AtsRow[] }>(`/v1/ats?${scope}`);
-  const touchdowns = useBoardResource<{ rows?: ScorePlay[] }>(`/v1/anytime-td/replay?${scope}&detail=card`);
+  const touchdowns = useBoardResource<{ rows?: ScorePlay[]; locked?: boolean; refresh_status?: string; unavailable_games?: { game_id: string; reason: string }[] }>(`/v1/anytime-td/replay?${scope}&detail=card`);
   const card = bets.data;
   const atsRows = ats.data?.rows || [];
   const scores = (touchdowns.data?.rows || []).filter(row => row.player_name && !row.locked);
-  const covers: Record<string, number> = {};
-  for (const row of atsRows) {
-    const chance = spreadChance(row.ats_probability, row.ats_side === "home" ? row.p_home_cover : row.ats_side === "away" ? row.p_away_cover : null);
-    if (row.game_id && chance != null) covers[row.game_id] = chance;
-  }
-  const [grades, setGrades] = useState<Record<string, PlayGrade>>({});
   const [note, setNote] = useState("");
   const [kind, setKind] = useState<"spreads" | "props" | "touchdowns" | null>(null);
-  const [gradesError, setGradesError] = useState(false);
-  const [gradeRevision, setGradeRevision] = useState(0);
   const [savedOpen, setSavedOpen] = useState(false);
 
   useEffect(() => {
@@ -163,45 +157,6 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
     } catch { /* the spreads list stays the default */ }
   }, []);
 
-  useEffect(() => {
-    const dates = [...new Set(saved.map((item) => chicagoDay(item.kickoff)).filter((day) => day && day !== date))];
-    if (!dates.length) { setGrades({}); setGradesError(false); return; }
-    const ctrl = new AbortController();
-    setGradesError(false);
-    const load = async () => {
-      const cards: Array<{ day: string; card: ReturnType<typeof gradeCard> }> = [];
-      // Cover every saved date, with bounded concurrency rather than dropping later dates.
-      for (let start = 0; start < dates.length && !ctrl.signal.aborted; start += 4) {
-        const batch = await Promise.all(dates.slice(start, start + 4).map(async day => {
-          const unavailable = () => { if (!ctrl.signal.aborted) setGradesError(true); return null; };
-          const [bets, ats, scored] = await Promise.all([
-            browserGet<Card>(`/v1/best-bets?league=all&date=${day}`, ctrl.signal).catch(unavailable),
-            browserGet<{ rows?: AtsRow[] }>(`/v1/ats?league=all&date=${day}`, ctrl.signal).catch(unavailable),
-            browserGet<{ rows?: ScorePlay[] }>(`/v1/anytime-td/replay?league=all&date=${day}&detail=card`, ctrl.signal).catch(unavailable),
-          ]);
-          return { day, card: gradeCard(bets, ats?.rows || [], scored?.rows || []) };
-        }));
-        cards.push(...batch);
-      }
-      return cards;
-    };
-    void load()
-      .then((cards) => {
-        if (ctrl.signal.aborted) return;
-        const next: Record<string, PlayGrade> = {};
-        for (const item of saved) {
-          const day = chicagoDay(item.kickoff);
-          const source = cards[dates.indexOf(day)];
-          if (!source || source.day !== day) continue;
-          const grade = matchGrade(item, source.card);
-          if (grade) next[item.id] = grade;
-        }
-        setGrades(next);
-      })
-      .catch(() => undefined);
-    return () => ctrl.abort();
-  }, [saved, date, gradeRevision]);
-
   const savePlay = useCallback(async (play: SavedSelection, remove: boolean) => {
     if (mode !== "account") {
       if (mode !== "guest") setNote("The slip is unavailable. Reload to try again.");
@@ -227,16 +182,14 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
   const stakeOk = amount > 0 && amount <= 100000;
   const spreads = card?.spreads || [];
   const prices = card?.prices || [];
-  const todayGrades = gradesFor(saved, gradeCard(card, atsRows, scores), date);
-  const shownGrades = { ...grades, ...todayGrades };
+  const gradeFor = (item: SavedSelection): PlayGrade | null => item.result ?? null;
 
   const spreadPlays = spreads.map((row) => {
       const id = slipId(`${row.game_id}|spread|${row.ats_pick_label}`);
       const slate = gameOnSlate(games, row.game_id);
       const leagueId = slate?.league || league;
       const clubs = pair(row.away_abbr, row.home_abbr, row.away_team, row.home_team, row.away_mark || slate?.away_mark, row.home_mark || slate?.home_mark, leagueId);
-      const board = atsRows.find((item) => item.game_id === row.game_id && item.ats_pick_label === row.ats_pick_label)
-        || atsRows.find((item) => item.game_id === row.game_id);
+      const board = matchingSpread(row, atsRows);
       return {
         key: `spread-${row.game_id}-${row.ats_pick_label}`,
         gameId: row.game_id,
@@ -250,7 +203,7 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
         title: row.ats_pick_label || "Spread",
         detail: "",
         price: row.book_price,
-        chance: spreadChance(covers[row.game_id], row.ats_probability, row.pick_probability),
+        chance: spreadChance(row.ats_probability, row.pick_market === "spread" ? row.pick_probability : null, board?.ats_probability, board?.spread_probability_contract === "home_handicap_v1" ? board.ats_side === "home" ? board.p_home_cover : board.ats_side === "away" ? board.p_away_cover : null : null),
         reason: spreadFact({
           ats_team: row.ats_team ?? board?.ats_team,
           ats_side: row.ats_side ?? board?.ats_side,
@@ -270,6 +223,7 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
             book: null,
             price: row.book_price ?? null,
             game_id: row.game_id,
+            market_id: "spread", side: row.ats_side, line: row.ats_line,
             saved_at: new Date().toISOString(),
           }, Boolean(existing));
         },
@@ -318,6 +272,7 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
             book: row.bookmaker ?? null,
             price: row.book_price ?? null,
             game_id: row.game_id,
+            player_id: row.player_id, market_id: row.market_id, side: row.side, line: row.line,
             saved_at: new Date().toISOString(),
           }, Boolean(existing));
         },
@@ -369,6 +324,7 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
           book: row.bookmaker ?? null,
           price: row.book_price ?? null,
           game_id: row.game_id,
+          player_id: row.player_id, market_id: "anytime_td", side: "yes", line: null,
           saved_at: new Date().toISOString(),
         }, Boolean(existing));
       },
@@ -380,8 +336,10 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
   const scoresReady = !touchdowns.loading && !touchdowns.error;
   const ready = !selectedResource.loading && !selectedResource.error;
   const gamesOnCard = groupPlays(shown);
-  const gradeFor = (item: SavedSelection) => shownGrades[item.id] || (chicagoDay(item.kickoff) === date ? matchGrade(item, gradeCard(card, atsRows, scores)) : null);
-  const summary = stakeOk ? slipTotals(saved, shownGrades, amount, gradeFor) : null;
+  const summary = stakeOk ? slipTotals(saved, amount, gradeFor) : null;
+  const locked = view === "touchdowns" ? Boolean(touchdowns.data?.locked || touchdowns.data?.rows?.some(row => row.locked)) : Boolean(card?.locked);
+  const tdStatus = touchdowns.data?.refresh_status;
+  const missingTd = touchdowns.data?.unavailable_games?.length || 0;
 
   function chooseKind(next: "spreads" | "props" | "touchdowns") {
     setKind(next);
@@ -412,6 +370,10 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
               ))}
             </div>
         {selectedResource.error ? <div role="alert" className="text-sm text-amber-200"><p>{view === "touchdowns" ? "Touchdown picks" : "Selected picks"} could not load. Availability is unknown until an update succeeds.</p><button className="min-h-11 text-gold" disabled={selectedResource.loading} onClick={selectedResource.retry}>{selectedResource.loading ? "Retrying…" : "Retry picks"}</button></div> : null}
+        {view === "touchdowns" && !touchdowns.error && touchdowns.data ? <div className="space-y-2 text-sm text-amber-200" role="status">
+          {["stale", "stalled", "not_started", "failed"].includes(tdStatus || "") ? <p>The touchdown update is overdue or failed. Check current playing status and odds.</p> : tdStatus === "running" ? <p>Touchdown picks are updating. Saved picks are shown while checks finish.</p> : null}
+          {missingTd > 0 ? <p>{missingTd} {missingTd === 1 ? "game has" : "games have"} no current touchdown pick. <Link className="underline" href={`/anytime-td?${scope}`}>View game status</Link></p> : null}
+        </div> : null}
         {view === "spreads" && ats.error ? <div role="alert" className="text-sm text-amber-200">Spread details could not refresh. <button className="min-h-11 text-gold" disabled={ats.loading} onClick={ats.retry}>Retry spread details</button></div> : null}
         {note ? <p className="text-sm text-amber-200">{note}</p> : null}
         {watchlistError ? <p role="alert" className="text-sm text-amber-200">Saved selections could not sync. Your last loaded bookmarks are still shown. <button className="min-h-11 text-gold" onClick={() => void refreshSaved()}>Retry saved selections</button></p> : null}
@@ -432,7 +394,7 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
             ))}
           </div>
         ) : null}
-        {ready && !card?.locked && shown.length === 0 ? (
+        {ready && !locked && shown.length === 0 ? (
           <p className="text-sm text-paper/80">
             {view === "spreads"
               ? "No spread is on the card for this day."
@@ -441,7 +403,7 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
                 : "No anytime touchdown is on the card for this day."}
           </p>
         ) : null}
-        {ready && card?.locked && shown.length === 0 ? <p className="text-sm text-paper/80">The plays for these games open with a subscription. <Link href="/signup" className="text-gold">See the call</Link></p> : null}
+        {ready && locked && shown.length === 0 ? <p className="text-sm text-paper/80">The plays for these games open with a subscription. <Link href="/signup" className="text-gold">See the call</Link></p> : null}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2 text-sm">
           <p className="text-mute">{games.length > 0 ? `${games.length} ${games.length === 1 ? "game" : "games"} on this slate` : "Looking for a specific game?"}</p>
           <Link href={`/schedule?league=${encodeURIComponent(league)}&date=${encodeURIComponent(date)}`} className="inline-flex min-h-11 items-center text-gold">Full schedule <span aria-hidden="true" className="ml-2">→</span></Link>
@@ -486,7 +448,7 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
                     <p className="mt-1 text-xs text-mute">{when.day} · {when.time}{item.price != null ? ` · ${odds(item.price)}` : ""}</p>
                   </div>
                   <div className="flex items-center gap-4">
-                    <p className={gradeClass(grade)}>{gradeLabel(grade)}{profit != null ? ` · ${money(profit)}` : ""}</p>
+                    <p className={gradeClass(grade)}>{grade === "pending" && item.result_reason === "identity_unconfirmed" ? "Identity unconfirmed" : gradeLabel(grade)}{profit != null ? ` · ${money(profit)}` : ""}</p>
                     <button className="min-h-11 px-2 text-sm text-mute" disabled={busy || mode !== "account"} onClick={() => void savePlay(item, true)}>Remove</button>
                   </div>
                 </li>
@@ -494,7 +456,7 @@ export function HomeBoard({ league, date, games }: { league: string; date: strin
             })}
           </ul>
         ) : null}
-        {gradesError ? <p role="alert" className="mt-3 text-sm text-amber-200">Some saved results could not load. <button className="min-h-11 text-gold" onClick={() => setGradeRevision(value => value + 1)}>Retry saved results</button></p> : null}
+        {watchlistError ? <p role="alert" className="mt-3 text-sm text-amber-200">Saved results could not refresh. <button className="min-h-11 text-gold" onClick={() => void refreshSaved()}>Retry saved results</button></p> : null}
         {saved.length > 0 && summary ? <p className="mt-4 font-display text-2xl uppercase tracking-wide text-paper">{summary.counted} graded · {money(summary.total)} simulated profit</p> : null}
         {saved.length > 0 ? <p className="mt-4 text-xs text-mute">Saved selections are bookmarks. Simulated returns are hypothetical; saving does not place a bet.</p> : null}
         </div>
@@ -575,34 +537,15 @@ function splitPlay(player?: string | null, pick?: string | null) {
   return { title, detail };
 }
 
-function gradeCard(card: Card | null, ats: AtsRow[], scored: ScorePlay[]) {
-  const spreads = (card?.spreads || []).map((row) => ({ ...row }));
-  for (const row of ats) {
-    if (!row.game_id || !row.ats_pick_label) continue;
-    const existing = spreads.find((item) => item.game_id === row.game_id && item.ats_pick_label === row.ats_pick_label);
-    if (existing) {
-      if (!existing.ats_pick_result && row.ats_pick_result) existing.ats_pick_result = row.ats_pick_result;
-    } else {
-      spreads.push({ game_id: row.game_id, ats_pick_label: row.ats_pick_label, ats_pick_result: row.ats_pick_result });
-    }
-  }
-  return {
-    spreads,
-    prices: card?.prices || [],
-    touchdowns: scored.filter((row) => row.player_name).map((row) => ({ game_id: row.game_id, selection_id: row.selection_id, player_name: row.player_name, result: row.result })),
-  };
-}
-
 function slipTotals(
   saved: SavedSelection[],
-  grades: Record<string, PlayGrade>,
   stake: number,
   gradeFor: (item: SavedSelection) => PlayGrade | null,
 ) {
   let total = 0;
   let counted = 0;
   for (const item of saved) {
-    const grade = gradeFor(item) || grades[item.id];
+    const grade = gradeFor(item);
     if (!grade) continue;
     const profit = profitDollars(stake, item.price, grade);
     if (profit == null) continue;
@@ -611,23 +554,6 @@ function slipTotals(
   }
   if (!counted) return null;
   return { counted, total: Math.round(total * 100) / 100 };
-}
-
-function gradesFor(saved: SavedSelection[], card: ReturnType<typeof gradeCard> | null, date: string): Record<string, PlayGrade> {
-  const next: Record<string, PlayGrade> = {};
-  if (!card) return next;
-  for (const item of saved) {
-    if (chicagoDay(item.kickoff) !== date) continue;
-    const grade = matchGrade(item, card);
-    if (grade) next[item.id] = grade;
-  }
-  return next;
-}
-
-function chicagoDay(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "";
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(parsed);
 }
 
 function pair(
@@ -696,7 +622,7 @@ function gradeLabel(grade: PlayGrade | null): string {
   if (grade === "win") return "Won";
   if (grade === "loss") return "Lost";
   if (grade === "push") return "Push";
-  if (grade === "void") return "Didn't play";
+  if (grade === "void") return "Void";
   return "Waiting";
 }
 

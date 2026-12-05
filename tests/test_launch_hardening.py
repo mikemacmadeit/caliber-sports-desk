@@ -88,19 +88,18 @@ def test_active_subscription_without_period_is_not_an_entitlement(db):
 
 
 def test_checkout_retries_share_key_and_active_users_cannot_buy_twice(db, monkeypatch):
+    from test_billing_checkout_safety import FakeStripe
     user = register_user(db, "bill@example.com", "long-password")
     user.email_verified_at = datetime.now(UTC)
-    calls = []
-    stripe = SimpleNamespace(checkout=SimpleNamespace(Session=SimpleNamespace(
-        create=lambda **kw: (calls.append(kw) or {"url": "https://checkout.stripe.com/test"}))))
+    stripe = FakeStripe()
     monkeypatch.setattr(billing, "_stripe", lambda: stripe)
-    billing.create_checkout(user); billing.create_checkout(user)
-    assert calls[0]["idempotency_key"] == calls[1]["idempotency_key"]
+    assert billing.create_checkout(user) == billing.create_checkout(user)
+    assert len(stripe.checkouts) == 1
     user.subscription_status = "active"
     user.current_period_end = datetime(2099, 1, 1, tzinfo=UTC)
     with pytest.raises(billing.BillingError) as exc:
         billing.create_checkout(user)
-    assert exc.value.status == 409 and len(calls) == 2
+    assert exc.value.status == 409 and len(stripe.checkouts) == 1
 
 
 def test_optional_injury_feed_does_not_discard_free_sources(db, monkeypatch):
@@ -247,6 +246,6 @@ def test_alembic_adopts_existing_database_without_losing_users(tmp_path, monkeyp
     command.upgrade(Config("infra/alembic.ini"), "head")
     command.upgrade(Config("infra/alembic.ini"), "head")
     with Session(engine) as db:
-        assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261205_05"
+        assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261205_07"
         assert db.query(AccountUser).count() == int(existing)
     engine.dispose()

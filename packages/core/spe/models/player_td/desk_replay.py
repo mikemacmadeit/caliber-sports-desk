@@ -275,22 +275,23 @@ def _refresh_card_grades(db, card) -> None:
     card["decision_record"] = _decision_record(card["rows"])
 
 
-def _store_day_card(db, payload) -> None:
+def _store_day_card(db, payload, *, sync_leagues=True, updated_at=None) -> None:
     key = day_card_key(payload.get("date"), payload.get("league"))
     kept = {
         field: payload.get(field)
         for field in (
             "date", "league", "rows", "unavailable_games", "decision_record",
-            "selection_version", "games", "retrospective", "wins", "losses", "note",
+            "selection_version", "games", "retrospective", "wins", "losses", "note", "refresh_complete",
+            "refresh_run_id", "league_refresh",
         )
     }
-    now = datetime.now(UTC)
+    now = updated_at or datetime.now(UTC)
     saved = db.get(BoardSnapshot, key)
     if saved is None:
         db.add(BoardSnapshot(key=key, payload=kept, updated_at=now))
     else:
         saved.payload, saved.updated_at = kept, now
-    if payload.get('league') == 'all':
+    if sync_leagues and payload.get('league') == 'all':
         # A background refresh computes the slate once. Its league tabs must
         # receive the same run, rather than retaining older cached selections.
         unavailable = payload.get('unavailable_games') or []
@@ -302,7 +303,56 @@ def _store_day_card(db, payload) -> None:
             _store_day_card(db, {**payload, 'league':league, 'rows':rows, 'unavailable_games':missing,
                 'games':len(rows)+len(missing), 'decision_record':_decision_record(rows),
                 'wins':sum(r.get('result')=='scored' for r in rows),
-                'losses':sum(r.get('result')=='blank' for r in rows)})
+                'losses':sum(r.get('result')=='blank' for r in rows)}, sync_leagues=False)
+    elif sync_leagues and payload.get('league') in {'nfl', 'fbs'}:
+        _merge_league_cards(db, payload['date'], refresh_run_id=payload.get('refresh_run_id'))
+
+
+def _merge_league_cards(db, date, *, refresh_run_id=None):
+    """Publish partial progress without making an untouched league look refreshed."""
+    db.flush()
+    start = datetime.fromisoformat(date).replace(tzinfo=ZONE)
+    games = list(db.scalars(select(Game).where(
+        Game.kickoff_utc >= start.astimezone(UTC),
+        Game.kickoff_utc < (start + timedelta(days=1)).astimezone(UTC),
+        Game.league_id.in_(("nfl", "fbs")), Game.data_tier.notin_(("demo", "alias")),
+        Game.status.notin_(("canceled", "cancelled", "postponed")),
+    )))
+    rows, missing, parts, timestamps, league_refresh = [], [], [], [], {}
+    for league in ('nfl', 'fbs'):
+        saved = db.get(BoardSnapshot, day_card_key(date, league))
+        if saved is not None:
+            part = saved.payload or {}
+            if not part.get('rows') and not part.get('unavailable_games') and not any(
+                game.league_id == league for game in games
+            ):
+                continue  # An empty old tab has no work in this refresh.
+            parts.append(part)
+            timestamps.append(as_utc(saved.updated_at))
+            league_refresh[league] = {'updated_at':as_utc(saved.updated_at).isoformat(),
+                                     'refresh_run_id':part.get('refresh_run_id')}
+            rows.extend(part.get('rows') or [])
+            missing.extend(part.get('unavailable_games') or [])
+        else:
+            queued = [{'game_id': game.game_id, 'status':'queued',
+                       'reason':'Update queued; completed games are saved.'}
+                      for game in games if game.league_id == league]
+            missing.extend(queued)
+            if queued:
+                parts.append({'refresh_complete':False})
+    rows.sort(key=lambda row: (row.get('kickoff_utc') or '', row['game_id']))
+    _store_day_card(db, {'date':date, 'league':'all', 'rows':rows, 'unavailable_games':missing,
+        'games':len(rows)+len(missing), 'selection_version':SELECTION_VERSION,
+        'refresh_complete':all(part.get('refresh_complete') is True and
+                              (refresh_run_id is None or part.get('refresh_run_id') == refresh_run_id)
+                              for part in parts),
+        'refresh_run_id':refresh_run_id, 'league_refresh':league_refresh,
+        'retrospective':any(row.get('retrospective') is True for row in rows),
+        'decision_record':_decision_record(rows),
+        'wins':sum(row.get('result')=='scored' for row in rows),
+        'losses':sum(row.get('result')=='blank' for row in rows),
+        'note':'Saved picks. Each league refresh preserves the original started-game selections.'},
+        sync_leagues=False, updated_at=min(timestamps) if timestamps else None)
 
 
 def _lane_result(db, game, lane, entry, *, sources=None):
@@ -435,7 +485,17 @@ def _team_expected_to_score(row, floor):
     return isinstance(points, (int, float)) and math.isfinite(points) and points >= floor
 
 
-def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoint=False, deadline=None, input_versions=None):
+def _history_players(db, history, team_ids):
+    """Names for this slate's prior participants, not the entire player catalog."""
+    ids = sorted({pid for pid, team in history.players if team in team_ids})
+    players = {}
+    for offset in range(0, len(ids), 400):
+        players.update({row.player_id: row for row in db.execute(
+            select(Player.player_id, Player.name).where(Player.player_id.in_(ids[offset:offset + 400])))})
+    return players
+
+
+def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoint=False, deadline=None, input_versions=None, refresh_run_id=None):
     from spe.models.player_td.scoring_decision import VERSION as selection_version
     started = perf_counter()
     now = as_utc(now) or datetime.now(UTC)
@@ -456,7 +516,9 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
     if not cached_only:
         from spe.desk.day_results import refresh_live_touchdowns
         refresh_live_touchdowns(db, games)
-    players = {} if cached_only else {p.player_id: p for p in db.scalars(select(Player))}
+    players = {}
+    slate_teams = {canonical_team(tid, aliases) for game in games
+                   for tid in (game.home_team_id, game.away_team_id)}
     histories, models = {}, {}
     rows, unavailable = [], []
     prior_card = saved_day_card(db, date, league, now=now) or {}
@@ -591,6 +653,7 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
                         from spe.models.player_td.desk_evidence import load_evidence
                         history.evidence = load_evidence(lg, replay=not prospective)
                         histories[history_key] = (history, AllocationHistory(history))
+                        players.update(_history_players(db, history, slate_teams))
                     history, allocator = histories[history_key]
                     context = context_for_game(db, game.game_id, cutoff, replay=kick <= now)
                     from sqlalchemy import or_
@@ -802,7 +865,8 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
         finally:
             processed.add(game.game_id)
             if checkpoint:
-                _checkpoint_day(db, date, league, rows, unavailable, prior_rows, games, processed)
+                _checkpoint_day(db, date, league, rows, unavailable, prior_rows, games, processed,
+                                refresh_run_id=refresh_run_id)
                 db.commit()
     pending_games = [g for g in games if g.game_id not in processed]
     if pending_games:
@@ -813,6 +877,7 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
     decision_record = _decision_record(rows)
     payload = {"date": date, "league": league, "rows": rows, "unavailable_games": unavailable,
             "refresh_complete": not pending_games,
+            "refresh_run_id": refresh_run_id,
             "decision_record": decision_record,
             "selection_version": "highest_chance_scorer_v2" if revised else SELECTION_VERSION,
             "games": len(games), "retrospective": True,
@@ -822,13 +887,15 @@ def replay_day(db, date, league="all", now=None, *, cached_only=False, checkpoin
     return payload
 
 
-def _checkpoint_day(db, date, league, rows, unavailable, prior_rows, games, processed):
+def _checkpoint_day(db, date, league, rows, unavailable, prior_rows, games, processed, *, refresh_run_id=None):
     """A stopped job retains completed work and existing selections for queued games."""
     kept = list(rows) + [r for gid, r in prior_rows.items() if gid not in processed]
     queued = [{'game_id':g.game_id, 'reason':'Update queued; completed games are saved.', 'status':'queued'}
               for g in games if g.game_id not in processed and g.game_id not in prior_rows]
     _store_day_card(db, {'date':date, 'league':league, 'rows':kept,
         'unavailable_games':list(unavailable)+queued, 'games':len(games),
+        'refresh_complete':all(game.game_id in processed for game in games),
+        'refresh_run_id':refresh_run_id,
         'selection_version':SELECTION_VERSION, 'retrospective':False,
         'decision_record':_decision_record(kept),
         'wins':sum(r.get('result')=='scored' for r in kept),

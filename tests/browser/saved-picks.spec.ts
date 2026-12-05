@@ -20,7 +20,7 @@ const bookmark = { id: legacy, game_id: "g", player: "Player", pick: "Player any
 async function fixture(page: Page, initial: any[] = []) {
   let saved = [...initial];
   const writes: any[] = [];
-  const state = { watchlistFailed: false, tdFailed: false, betsFailed: false, tdEmpty: false, savedQuery: "" };
+  const state = { watchlistFailed: false, tdFailed: false, betsFailed: false, tdEmpty: false, tdLocked: false, tdStatus: "ready", missingTd: 0, savedQuery: "" };
   const json = (route: any, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   await page.route("**/api/backend/v1/watchlist", async route => {
     if (route.request().method() === "POST") {
@@ -31,7 +31,10 @@ async function fixture(page: Page, initial: any[] = []) {
   });
   await page.route("**/api/backend/v1/best-bets?**", route => json(route, { spreads: [], prices: [] }, state.betsFailed ? 503 : 200));
   await page.route("**/api/backend/v1/ats?**", route => json(route, { rows: [] }));
-  await page.route("**/api/backend/v1/anytime-td/replay?**", route => json(route, { rows: state.tdEmpty ? [] : [td] }, state.tdFailed ? 503 : 200));
+  await page.route("**/api/backend/v1/anytime-td/replay?**", route => json(route, {
+    rows: state.tdEmpty ? [] : state.tdLocked ? [{ game_id: "g", locked: true }] : [td], locked: state.tdLocked,
+    refresh_status: state.tdStatus, unavailable_games: Array.from({ length: state.missingTd }, (_, i) => ({ game_id: `missing-${i}`, reason: "Awaiting availability" })),
+  }, state.tdFailed ? 503 : 200));
   await page.route("**/api/backend/v1/desk?**", route => {
     const params = new URL(route.request().url()).searchParams;
     if (params.has("saved")) state.savedQuery = params.get("saved") || "";
@@ -60,12 +63,58 @@ test("Home and Research share new saves and removals without replacing saved pri
   expect(writes).toHaveLength(1);
   expect(writes[0].id).toBe(canonical);
   expect(writes[0].selection.price).toBe(160);
+  expect(writes[0].selection.player_id).toBe("p");
+  expect(writes[0].selection.market_id).toBe("anytime_td");
+  expect(writes[0].selection.side).toBe("yes");
   await page.getByRole("button", { name: /Saved selections/ }).click();
   await expect(page.locator("#saved-picks-panel")).toContainText("+160");
   await expect(page.locator("#saved-picks-panel")).not.toContainText("+350");
   await desk.getByRole("button", { name: "Unsave Player Anytime TD", exact: true }).click();
   await expect(home.getByRole("button", { name: "Save selection", exact: true })).toBeVisible();
   await expect(page.locator("#saved-picks-panel")).toContainText("Save a selection to follow its result here.");
+});
+
+test("Today preserves the selected spread probability and never explains another wager", async ({ page }) => {
+  await fixture(page);
+  const pick = { game_id: "g", kickoff_utc: kickoff, away_abbr: "BUF", home_abbr: "KC", ats_side: "away", ats_team: "BUF", ats_line: 7.5, ats_pick_label: "Bills +7.5", ats_probability: .55, book_price: -110 };
+  await page.route("**/api/backend/v1/best-bets?**", route => route.fulfill({ json: { spreads: [pick], prices: [] } }));
+  await page.route("**/api/backend/v1/ats?**", route => route.fulfill({ json: { rows: [{ ...pick, ats_side: "home", ats_team: "KC", ats_line: -7.5, ats_pick_label: "Chiefs -7.5", ats_probability: .8, predicted_margin: 12 }] } }));
+  await open(page);
+  await page.getByRole("button", { name: "Spreads", exact: true }).click();
+  const home = page.getByRole("region", { name: `Picks for ${date}` });
+  await expect(home).toContainText("55%");
+  await expect(home).not.toContainText("80%");
+  await expect(home).not.toContainText("losing by 12");
+});
+
+test("TD access and freshness survive an unrelated best-bets failure", async ({ page }) => {
+  const { state } = await fixture(page);
+  state.betsFailed = true; state.tdLocked = true; state.tdStatus = "stale"; state.missingTd = 2;
+  await open(page);
+  const home = page.getByRole("region", { name: `Picks for ${date}` });
+  await expect(home).toContainText("open with a subscription");
+  await expect(home).toContainText("touchdown update is overdue");
+  await expect(home).toContainText("2 games have no current touchdown pick");
+  await expect(home).not.toContainText("No anytime touchdown is on the card");
+  state.tdLocked = false; state.tdStatus = "ready"; state.missingTd = 0;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(home.getByRole("heading", { name: "Player", exact: true })).toBeVisible();
+  await expect(home).not.toContainText("open with a subscription");
+  await expect(home).not.toContainText("overdue");
+});
+
+test("saved research and alternatives use account result coverage independently from current picks", async ({ page }) => {
+  const alternate = { ...bookmark, id: "222222222222222222222222", player: "Alternative", pick: "Anytime TD", result: "win" };
+  const research = { ...bookmark, id: "333333333333333333333333", player: "Research Receiver", pick: "Over 5.5 receptions", result: "loss" };
+  const legacyUnknown = { ...bookmark, id: "444444444444444444444444", player: "Unidentified bookmark", result: "pending", result_reason: "identity_unconfirmed" };
+  const { state } = await fixture(page, [alternate, research, legacyUnknown]);
+  state.tdEmpty = true;
+  await open(page);
+  await page.getByRole("button", { name: /Saved selections/ }).click();
+  const panel = page.locator("#saved-picks-panel");
+  await expect(panel.getByRole("listitem").filter({ hasText: "Alternative" })).toContainText("Won");
+  await expect(panel.getByRole("listitem").filter({ hasText: "Research Receiver" })).toContainText("Lost");
+  await expect(panel.getByRole("listitem").filter({ hasText: "Unidentified bookmark" })).toContainText("Identity unconfirmed");
 });
 
 test("legacy Home bookmarks remain saved in Research, survive failed sync, and remove by original ID", async ({ page }) => {

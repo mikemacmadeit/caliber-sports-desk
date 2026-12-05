@@ -35,10 +35,26 @@ test('research and Home TD labels grade consistently without guessing ambiguous 
   const card = { touchdowns: [{ game_id: 'g', player_name: 'Runner', selection_id: selection.id, result: 'scored' }] };
   for (const pick of ['Anytime TD', 'Anytime Touchdown', 'Runner anytime touchdown']) assert.equal(matchGrade({ ...selection, pick }, card), 'win');
   assert.equal(matchGrade({ ...selection, pick: 'Under 0.5 anytime touchdowns' }, card), null);
-  assert.equal(matchGrade(selection, { prices: [{ game_id: 'g', player_name: 'Runner', pick: 'Anytime TD', result: 'win' }] }), 'win');
+  assert.equal(matchGrade(selection, { prices: [{ game_id: 'g', player_name: 'Runner', pick: 'Anytime TD', result: 'win' }] }), null);
+  assert.equal(matchGrade(selection, { prices: [{ game_id: 'g', selection_id: selection.id, player_name: 'Runner', pick: 'Anytime TD', result: 'win' }] }), 'win');
   const duplicate = { touchdowns: [...card.touchdowns, { game_id: 'g', player_name: 'Runner', selection_id: 'b'.repeat(24), result: 'blank' }] };
   assert.equal(matchGrade(selection, duplicate), 'win');
   assert.equal(matchGrade({ ...selection, id: 'legacy' }, duplicate), null);
+  assert.equal(matchGrade({ ...selection, id: 'b'.repeat(24) }, card), null);
+  assert.equal(matchGrade({ ...selection, id: 'legacy' }, { touchdowns: [{ ...card.touchdowns[0], legacy_selection_ids: ['legacy'] }] }), 'win');
+});
+
+test('spread evidence requires the exact side and line and never ambiguous or newer forecasts', () => {
+  const { matchingSpread } = load('apps/web/lib/spreadIdentity.ts');
+  const pick = { game_id: 'g', ats_side: 'away', ats_line: 7.5, prediction_at: '2026-12-05T12:00:00Z' };
+  const right = { ...pick, ats_probability: .55 };
+  assert.equal(matchingSpread(pick, [{ ...right, ats_side: 'home', ats_line: -7.5 }]), undefined);
+  assert.equal(matchingSpread(pick, [{ ...right, ats_line: 7 }]), undefined);
+  assert.equal(matchingSpread(pick, [right, right]), undefined);
+  assert.equal(matchingSpread({ ...pick, model_version: 'frozen' }, [{ ...right, model_version: 'new' }]), undefined);
+  assert.equal(matchingSpread(pick, [{ ...right, prediction_at: '2026-12-05T13:00:00Z' }]), undefined);
+  assert.equal(matchingSpread({ ...pick, prediction_at: null }, [right]), undefined);
+  assert.equal(matchingSpread(pick, [right]), right);
 });
 
 test('legacy aliases match explicit keys, never unrelated same-name selections', () => {

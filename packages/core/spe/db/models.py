@@ -193,6 +193,22 @@ class AtsSettlement(Base):
     flat_stake_return: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
+class AtsCorrection(Base):
+    """Append-only official outcome correction; the original prediction and grade remain."""
+    __tablename__ = "ats_corrections"
+    correction_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
+    ats_id: Mapped[str] = mapped_column(ForeignKey("ats_predictions.ats_id"), nullable=False, index=True)
+    result: Mapped[str] = mapped_column(String(16), nullable=False)
+    home_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    away_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    actual_margin: Mapped[float | None] = mapped_column(Float, nullable=True)
+    settled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    official_source: Mapped[str] = mapped_column(String(128), nullable=False)
+    void_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence: Mapped[dict] = mapped_column(JSON, nullable=False)
+    flat_stake_return: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
 class Roster(Base):
     __tablename__ = "rosters"
     roster_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
@@ -1085,6 +1101,16 @@ class BillingCursor(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("account_users.user_id"), primary_key=True)
     event_created: Mapped[int] = mapped_column(Integer, nullable=False)
     terminal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class BillingCheckout(Base):
+    """One durable checkout attempt per account, including unknown network outcomes."""
+    __tablename__ = "billing_checkouts"
+    user_id: Mapped[str] = mapped_column(ForeignKey("account_users.user_id"), primary_key=True)
+    attempt_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    parameters: Mapped[dict] = mapped_column(JSON, nullable=False)
+    session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class PublishedCorrection(Base):

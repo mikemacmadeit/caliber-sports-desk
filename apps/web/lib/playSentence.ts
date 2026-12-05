@@ -43,8 +43,8 @@ export function settleMark(result: string | null | undefined): PlayGrade | null 
 
 type GradeCard = {
   spreads?: Array<{ game_id?: string; ats_pick_label?: string | null; ats_pick_result?: string | null }>;
-  prices?: Array<{ game_id?: string; player_name?: string | null; pick?: string | null; result?: string | null }>;
-  touchdowns?: Array<{ game_id?: string; selection_id?: string; player_name?: string | null; result?: string | null }>;
+  prices?: Array<{ game_id?: string; selection_id?: string; legacy_selection_ids?: string[]; player_name?: string | null; pick?: string | null; result?: string | null }>;
+  touchdowns?: Array<{ game_id?: string; selection_id?: string; legacy_selection_ids?: string[]; player_name?: string | null; result?: string | null }>;
 };
 
 export function matchGrade(play: { id?: string; game_id: string; player: string; pick: string }, card: GradeCard): PlayGrade | null {
@@ -55,14 +55,20 @@ export function matchGrade(play: { id?: string; game_id: string; player: string;
     const candidates = card.touchdowns?.filter(row => row.game_id === play.game_id) || [];
     const exact = play.id ? candidates.find(row => row.selection_id === play.id) : undefined;
     if (exact) return settleMark(exact.result) ?? "pending";
+    if (play.id && candidates.length) {
+      const aliases = candidates.filter(row => row.legacy_selection_ids?.includes(play.id!));
+      return aliases.length === 1 ? settleMark(aliases[0].result) ?? "pending" : null;
+    }
     const named = candidates.filter(row => row.player_name === play.player);
     // Legacy bookmarks lack player IDs. An ambiguous name must remain ungraded.
     if (named.length === 1) return settleMark(named[0].result) ?? "pending";
     if (named.length > 1) return null;
   }
-  const price = card.prices?.filter(row => row.game_id === play.game_id && row.player_name === play.player && row.pick === play.pick) || [];
+  const price = card.prices?.filter(row => row.game_id === play.game_id && row.player_name === play.player && row.pick === play.pick
+    && (!play.id || row.selection_id === play.id || row.legacy_selection_ids?.includes(play.id))) || [];
   if (price.length === 1) return settleMark(price[0].result) ?? "pending";
-  const spread = card.spreads?.filter(row => row.game_id === play.game_id && row.ats_pick_label === play.pick) || [];
+  const spread = card.spreads?.filter(row => row.game_id === play.game_id && row.ats_pick_label === play.pick
+    && (!play.id || play.id === slipId(`${row.game_id}|spread|${row.ats_pick_label}`))) || [];
   if (spread.length === 1) return settleMark(spread[0].ats_pick_result) ?? "pending";
   return null;
 }

@@ -3,7 +3,7 @@
 Updated December 5, 2026. These commands prepare evidence; they do not configure a
 host, deploy, send alerts, copy customer data, or prove current production health.
 Run against the reviewed release commit. The current Alembic head is
-`20261205_05`, including membership state after watchlists and shared inputs.
+`20261205_07`, including persisted checkout attempts and append-only ATS corrections.
 
 ## Readiness monitoring
 

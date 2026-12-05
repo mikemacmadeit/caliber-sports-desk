@@ -256,13 +256,16 @@ def _cover_chance(row: dict[str, Any]) -> float | None:
     if found is not None:
         return found
     side = row.get("ats_side")
-    if side == "home":
+    if row.get("spread_probability_contract") == "home_handicap_v1" and side == "home":
         found = _unit_chance(row.get("p_home_cover"))
-    elif side == "away":
+    elif row.get("spread_probability_contract") == "home_handicap_v1" and side == "away":
         found = _unit_chance(row.get("p_away_cover"))
     if found is not None:
         return found
-    return _unit_chance(row.get("pick_probability")) or _unit_chance(row.get("p_cover"))
+    if row.get("pick_market") == "spread":
+        generic = _unit_chance(row.get("pick_probability"))
+        return generic if generic is not None else _unit_chance(row.get("p_cover"))
+    return None
 
 
 def _side_price(row: dict[str, Any]) -> int | None:

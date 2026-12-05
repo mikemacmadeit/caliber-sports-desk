@@ -87,13 +87,18 @@ def hydrate_inputs(db, names=FILES):
         if key not in FILES:
             continue
         path = root / key
-        if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != checksum:
+        local_checksum = None
+        if path.exists():
+            with path.open("rb") as source:
+                local_checksum = hashlib.file_digest(source, "sha256").hexdigest()
+        if local_checksum != checksum:
             row = db.get(InputArtifact, key)
             with gzip.GzipFile(fileobj=io.BytesIO(row.content)) as compressed:
                 body = compressed.read(MAX_BYTES + 1)
             if len(body) > MAX_BYTES or len(body) != row.byte_count or hashlib.sha256(body).hexdigest() != checksum:
                 raise ValueError("Shared input integrity check failed")
-            json.loads(body)
+            if not isinstance(json.loads(body), dict):
+                raise ValueError("Shared input must be an object")
             with tempfile.NamedTemporaryFile(dir=root, suffix='.tmp', delete=False) as output:
                 output.write(body)
                 temp = output.name
@@ -102,6 +107,9 @@ def hydrate_inputs(db, names=FILES):
             finally:
                 if os.path.exists(temp):
                     os.unlink(temp)
+            del body, row
+            from spe.ops.memory import release_processing_memory
+            release_processing_memory()
         stamp = as_utc(updated_at).timestamp()
         os.utime(path, (stamp, stamp))
         versions[key] = {"sha256": checksum, "refreshed_at": as_utc(updated_at).isoformat()}

@@ -143,7 +143,8 @@ def publish(db, rows, now=None):
 
 
 def _game_already_published(db, game_id: str) -> bool:
-    return db.query(PublishedPick.pick_id).filter_by(game_id=game_id).first() is not None
+    return db.query(PublishedPick.pick_id).filter(PublishedPick.game_id == game_id,
+        PublishedPick.market_id.notin_(("moneyline", "point_spread"))).first() is not None
 
 
 SLATE = ZoneInfo("America/Chicago")
@@ -173,6 +174,19 @@ def slate_dates(db, month=None) -> list[str]:
         end = (start.astimezone(SLATE).replace(day=28) + timedelta(days=4)).replace(day=1).astimezone(UTC)
         picks = picks.filter(PublishedPick.kickoff_utc >= start, PublishedPick.kickoff_utc < end)
     for item in picks:
+        day = _slate_day(_column(item))
+        if day:
+            found.add(day)
+    from spe.db.models import AtsPrediction
+    from spe.models.ats.research_bundle import CLEAN_PROSPECTIVE_COHORT
+    ats_dates = db.query(Game.kickoff_utc).join(AtsPrediction, AtsPrediction.game_id == Game.game_id).filter(
+        AtsPrediction.components["eligibility"].as_string() == "clean_prospective",
+        AtsPrediction.components["cohort_version"].as_string() == CLEAN_PROSPECTIVE_COHORT,
+        AtsPrediction.predicted_at < Game.kickoff_utc,
+        (AtsPrediction.price_american >= 100) | (AtsPrediction.price_american <= -100))
+    if month:
+        ats_dates = ats_dates.filter(Game.kickoff_utc >= start, Game.kickoff_utc < end)
+    for item in ats_dates.distinct():
         day = _slate_day(_column(item))
         if day:
             found.add(day)
@@ -224,7 +238,10 @@ def ledger_day(db, date: str, league: str | None = None) -> dict[str, Any]:
     """Verified pregame records. A saved card fills picks the database no longer has."""
     props = [r for r in day_picks(db, league, date) if r.get("market_id") != "anytime_td"]
     ats = ats_history(db, league, limit=100000, date=date)["rows"]
-    rows = _ledger_rows([], [], props + ats + _replay_scorers(db, date, league))
+    from spe.publishing.game_records import saved_game_records
+    saved_games = saved_game_records(db, [date], league)[date]
+    records = _game_record_sources(props, saved_games, ats)
+    rows = _ledger_rows([], [], records + _replay_scorers(db, date, league))
     saved = _saved_card(date, league)
     if saved:
         rows = _merge_saved(rows, saved["rows"], team_aliases=_ledger_team_aliases(db))
@@ -241,6 +258,18 @@ def ledger_day(db, date: str, league: str | None = None) -> dict[str, Any]:
             return archive
     return {"date": date, "timezone": "America/Chicago", "league": league or "all",
             "rows": rows, "summary": _ledger_summary(rows), "record_status": "saved_pregame"}
+
+
+def _game_record_sources(published, archived, research):
+    """Published calls and verified displayed archives precede legacy research freezes."""
+    result = list(published)
+    identities = {(r.get("game_id"),r.get("market_id")) for r in result}
+    for row in archived + research:
+        key = (row.get("game_id"),row.get("market_id"))
+        if key not in identities:
+            result.append(row)
+            identities.add(key)
+    return result
 
 
 def ledger_calendar(db, month: str, league: str | None = None) -> dict[str, Any]:
@@ -417,15 +446,17 @@ def _ledger_days(db, dates, league):
     for row in ats_history(db, league, limit=None, start=start, end=end)["rows"]:
         spreads[_slate_day(row.get("kickoff_utc"))].append(row)
     team_aliases = _ledger_team_aliases(db)
+    from spe.publishing.game_records import saved_game_records
+    saved_games = saved_game_records(db, dates, league)
     # Detailed TD cards include substantial evidence. A whole year's raw cards
     # must not be resident for every simultaneous track-record request.
     for start in range(0, len(dates), 14):
         result.update(_ledger_range(db, dates[start:start + 14], league,
-                                    spreads=spreads, team_aliases=team_aliases))
+                                    spreads=spreads, team_aliases=team_aliases, saved_games=saved_games))
     return result
 
 
-def _ledger_range(db, dates, league, *, spreads, team_aliases):
+def _ledger_range(db, dates, league, *, spreads, team_aliases, saved_games):
     from copy import deepcopy
     from sqlalchemy import select
     from spe.db.models import BoardSnapshot
@@ -452,7 +483,8 @@ def _ledger_range(db, dates, league, *, spreads, team_aliases):
     result = {}
     for day in dates:
         card = _withhold_current_absences(db, cards[day], now) if day in cards else {}
-        rows = _ledger_rows([], [], published[day] + spreads[day] + _scorer_rows(card))
+        records = _game_record_sources(published[day], saved_games[day], spreads[day])
+        rows = _ledger_rows([], [], records + _scorer_rows(card))
         saved = _saved_card(day, league)
         result[day] = _merge_saved(rows, saved["rows"], team_aliases=team_aliases) if saved else rows
     return result
@@ -741,7 +773,7 @@ def _picks_in_range(db, league, start, end):
                 "kickoff_utc": kick.isoformat(),
                 "result": settled.result if settled else "pending",
                 "actual": settled.actual if settled else None,
-                "units": settled.units if settled and settled.result != "pending" else None,
+                "units": settled.units if settled and settled.result != "pending" and _has_price(pick.snapshot.get("book_price")) else None,
             }
         )
     out.sort(key=lambda row: (str(row.get("kickoff_utc") or ""), str(row.get("market_id") or ""), str(row.get("player_name") or "")))
@@ -813,7 +845,8 @@ def settle(db, now=None):
         db.query(PublishedPick)
         .filter((~db.query(PublishedResult.pick_id).filter(
                     PublishedResult.pick_id == PublishedPick.pick_id).exists()) |
-                (PublishedPick.kickoff_utc >= now - timedelta(days=7)) | updated_stat)
+                (PublishedPick.kickoff_utc >= now - timedelta(days=7)) | updated_stat |
+                PublishedPick.market_id.in_(("moneyline", "point_spread")))
         .all()
     )
     written = pending = 0
@@ -825,6 +858,17 @@ def settle(db, now=None):
         result, actual, evidence = None, None, {}
         if game.status in {"canceled", "cancelled"}:
             result, evidence = "void", {"source": "games.status", "reason": game.status}
+        elif pick.market_id in {"moneyline", "point_spread"}:
+            from spe.publishing.game_records import grade_game_pick
+            result, actual = grade_game_pick(game, pick.snapshot.get("side"), pick.snapshot.get("line"))
+            evidence = {"source":"games.final_score", "home_score":game.home_score, "away_score":game.away_score}
+            if result == "pending":
+                previous = resolved_result(db, pick.pick_id)
+                if previous is not None and previous.result != "pending":
+                    db.add(PublishedCorrection(pick_id=pick.pick_id, result="pending", actual=None, units=0,
+                        settled_at=now, evidence={"source":"games.status", "reason":"official_result_withdrawn"}))
+                    db.flush()
+                    written += 1
         elif game.status in {"final", "post"}:
             snap = pick.snapshot
             stat = db.get(PublishedStat, f"{pick.game_id}|{snap.get('player_id')}|{pick.market_id}")
@@ -848,7 +892,7 @@ def settle(db, now=None):
         if result not in {"win", "loss", "push", "void"}:
             pending += 1
             continue
-        units = (
+        units = 0 if not _has_price(pick.snapshot.get("book_price")) else (
             american_to_decimal(pick.snapshot["book_price"]) - 1
             if result == "win"
             else (-1 if result == "loss" else 0)
@@ -895,7 +939,7 @@ def history(db, league=None, market=None, offset=0, limit=100):
         query = query.filter(PublishedPick.market_id == market)
     # All matching records count toward totals, not just the visible page.
     groups = defaultdict(
-        lambda: {"win": 0, "loss": 0, "push": 0, "void": 0, "pending": 0, "units": 0.0}
+        lambda: {"win": 0, "loss": 0, "push": 0, "void": 0, "pending": 0, "units": 0.0, "priced_bets": 0}
     )
     accuracy = defaultdict(list)
     daily = defaultdict(float)
@@ -904,14 +948,17 @@ def history(db, league=None, market=None, offset=0, limit=100):
     # and three ORM objects per selection. The visible page loads full cards below.
     correction = query.column_descriptions[2]["entity"]
     summary_rows = query.with_entities(PublishedPick.league_id, PublishedPick.market_id,
-        PublishedPick.snapshot["p"].as_string(),
+        PublishedPick.snapshot["p"].as_string(), PublishedPick.snapshot["book_price"].as_string(),
         func.coalesce(correction.result, PublishedResult.result, "pending"),
         func.coalesce(correction.units, PublishedResult.units, 0),
         func.coalesce(correction.settled_at, PublishedResult.settled_at))
-    for lg, mk, probability, result, units, settled_at in summary_rows.yield_per(500):
+    for lg, mk, probability, price, result, units, settled_at in summary_rows.yield_per(500):
         total += 1
         group = groups[(lg, mk)]
         group[result] += 1
+        priced = _has_price(price) and result in {"win", "loss", "push"}
+        group["priced_bets"] += int(priced)
+        units = units if priced else 0
         group["units"] += units
         if settled_at:
             daily[as_utc(settled_at).date().isoformat()] += units
@@ -921,7 +968,7 @@ def history(db, league=None, market=None, offset=0, limit=100):
                 accuracy[(lg, mk)].append((probability, int(result == "win")))
     summaries = []
     for (lg, mk), group in groups.items():
-        staked = group["win"] + group["loss"] + group["push"]
+        staked = group["priced_bets"]
         summaries.append(
             {
                 "league": lg,
@@ -945,7 +992,7 @@ def history(db, league=None, market=None, offset=0, limit=100):
                 "pick_id": pick.pick_id,
                 "published_at": as_utc(pick.published_at).isoformat(),
                 "result": settled.result if settled else "pending",
-                "units": settled.units if settled and settled.result != "pending" else None,
+                "units": settled.units if settled and settled.result != "pending" and _has_price(pick.snapshot.get("book_price")) else None,
                 "settled_at": as_utc(settled.settled_at).isoformat() if settled else None,
             }
         )
@@ -985,10 +1032,9 @@ def ats_history(db, league=None, offset=0, limit=100, date=None, *, start=None, 
     from spe.db.models import AtsPrediction, AtsSettlement
     from spe.models.ats.research_bundle import CLEAN_PROSPECTIVE_COHORT
 
-    query = (
-        db.query(AtsPrediction, AtsSettlement, Game)
-        .join(Game, Game.game_id == AtsPrediction.game_id)
-        .outerjoin(AtsSettlement, AtsSettlement.ats_id == AtsPrediction.ats_id)
+    from spe.shadow.ats_results import result_query
+    from sqlalchemy import case
+    query = (result_query(db)
         .filter(
             AtsPrediction.components["eligibility"].as_string() == "clean_prospective",
             AtsPrediction.components["cohort_version"].as_string() == CLEAN_PROSPECTIVE_COHORT,
@@ -1009,9 +1055,11 @@ def ats_history(db, league=None, offset=0, limit=100, date=None, *, start=None, 
         ),
     )
     seen = set()
-    for pred, settled, game in query.order_by(
+    for pred, original, correction, game in query.order_by(
+        case((AtsPrediction.components["selection_contract"].as_string() == "displayed_spread_v1", 0), else_=1),
         AtsPrediction.predicted_at, AtsPrediction.ats_id
     ).yield_per(500):
+        settled = correction or original
         meta = pred.components or {}
         if (
             meta.get("eligibility") != "clean_prospective"
@@ -1032,7 +1080,7 @@ def ats_history(db, league=None, offset=0, limit=100, date=None, *, start=None, 
                 if result == "loss"
                 else 0
             )
-            if settled
+            if settled and settled.result != "pending"
             else None
         )
         group = groups[pred.league_id]

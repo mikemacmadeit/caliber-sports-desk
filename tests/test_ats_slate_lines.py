@@ -129,7 +129,7 @@ def test_summary_keeps_the_closing_number_after_the_scoreboard_drops_it():
     assert quotes[0]["home_line"] == -13.5
 
 
-def test_a_finished_game_is_graded_against_the_close(db):
+def test_a_postgame_download_does_not_become_a_pregame_line(db):
     db.add(Sport(sport_id="football", name="Football"))
     db.flush()
     db.add(League(league_id="fbs", sport_id="football", name="FBS", classification="college"))
@@ -186,7 +186,7 @@ def test_a_finished_game_is_graded_against_the_close(db):
     payload = predict_upcoming_ats(db, league_id="fbs", now=NOW)
     row = next(item for item in payload["rows"] if item["game_id"] == "espn:fbs:401856748")
     assert row["game_status"] == "final"
-    assert row["home_handicap"] == -14
+    assert row["home_handicap"] is None
     assert row["ats_pick_label"] is None
     assert row["ats_pick_result"] is None
     assert row["pick_result"] == "correct"
@@ -269,7 +269,7 @@ def test_a_close_call_between_known_teams_is_graded(db):
         "fbs",
         "401856748",
     )
-    assert store_public_spreads(db, now=NOW, quotes=quotes) == 2
+    assert store_public_spreads(db, now=kick - timedelta(hours=1), quotes=quotes) == 2
 
     payload = predict_upcoming_ats(db, league_id="fbs", now=NOW)
     row = next(item for item in payload["rows"] if item["game_id"] == "espn:fbs:401856748")

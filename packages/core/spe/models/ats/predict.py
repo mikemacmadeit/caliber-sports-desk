@@ -381,27 +381,34 @@ def apply_recorded_result(
     home_score: int | None,
     away_score: int | None,
 ) -> dict[str, Any]:
-    """Grade both calls once the game has a recorded score."""
-    _apply_saved_moneyline_record(row)
-    apply_rookie_qb_fade(row)
-    if status and home_score is not None and away_score is not None and status.lower() in {"final", "in_progress"}:
+    """Attach official outcomes to the saved selections without selecting again."""
+    if status is not None:
         row["game_status"] = status.lower()
-        row["home_score"] = int(home_score)
-        row["away_score"] = int(away_score)
-        if row.get("pick_market") != "withheld" and row.get("favored_side") in {"home", "away"}:
-            row["pick_result"] = grade_displayed_pick(
-                status=row["game_status"],
-                home_score=row["home_score"],
-                away_score=row["away_score"],
-                pick_market="straight_up",
-                favored_side=row.get("favored_side"),
-                home_handicap=row.get("home_handicap"),
-            )
-    return attach_spread_pick(row)
+        row["home_score"] = home_score
+        row["away_score"] = away_score
+    status = str(row.get("game_status") or "").lower()
+    if status in {"canceled", "cancelled"}:
+        row["pick_result"] = "void" if row.get("favored_side") in {"home", "away"} else None
+        row["ats_pick_result"] = "void" if _named_spread(row) else None
+        return row
+    grading_status = "final" if status == "post" else status
+    row["pick_result"] = grade_displayed_pick(
+        status=grading_status, home_score=row.get("home_score"), away_score=row.get("away_score"),
+        pick_market="straight_up", favored_side=row.get("favored_side"), home_handicap=None,
+    ) if row.get("pick_market") != "withheld" else None
+    side, line = row.get("ats_side"), _finite(row.get("ats_line"))
+    handicap = line if side == "home" else -line if side == "away" and line is not None else None
+    row["ats_pick_result"] = grade_displayed_pick(
+        status=grading_status, home_score=row.get("home_score"), away_score=row.get("away_score"),
+        pick_market="spread", favored_side=side, home_handicap=handicap,
+    ) if _named_spread(row) and handicap is not None else None
+    if status in {"final", "post", "in_progress"} and _named_spread(row):
+        row["ats_locked"] = True
+    return row
 
 
 def _game_has_started(row: dict[str, Any]) -> bool:
-    return str(row.get("game_status") or "").lower() in {"final", "in_progress"}
+    return str(row.get("game_status") or "").lower() in {"final", "post", "in_progress", "canceled", "cancelled"}
 
 
 def _named_spread(row: dict[str, Any]) -> bool:
@@ -486,6 +493,8 @@ def _clear_spread_pick(row: dict[str, Any]) -> None:
 
 def attach_spread_pick(row: dict[str, Any]) -> dict[str, Any]:
     """Add the cover side. A favorite on the number is also the moneyline."""
+    if _game_has_started(row) and (_named_spread(row) or row.get("ats_locked") is True):
+        return apply_recorded_result(row, status=None, home_score=None, away_score=None)
     apply_rookie_qb_fade(row)
     apply_short_favorite(row)
     restore_short_dog_we_liked(row)
@@ -765,9 +774,9 @@ def predict_upcoming_ats(
             side_line = pick["pick_line"]
             on_spread = pick["pick_market"] == "spread"
             uses_nfl_injuries = lg == "nfl" and "home_qb_out" in set(art.feature_cols)
-            p_home = win_home
-            p_away = win_away
-            p_push = float(win["p_push"])
+            p_home = _finite(getattr(row, "p_home_cover", None))
+            p_away = _finite(getattr(row, "p_away_cover", None))
+            p_push = _finite(getattr(row, "p_push", None))
             p_cover = pick["p_cover"]
             cover_kind = "calibrated" if (on_spread and cover_enabled) else ("model" if on_spread else "straight_up")
             price = None
@@ -868,6 +877,9 @@ def predict_upcoming_ats(
                     "p_home_cover": p_home,
                     "p_away_cover": p_away,
                     "p_push": p_push,
+                    "spread_probability_contract": "home_handicap_v1",
+                    "p_home_win": win_home,
+                    "p_away_win": win_away,
                     "margin_sigma": float(row.margin_sigma),
                     "model_vs_market": mvm,
                     "favored_side": side,
@@ -939,6 +951,8 @@ def predict_upcoming_ats(
             "research_bundle": bundle.to_dict(),
         }
     rows = _add_open_slate(session, rows, leagues, now, summaries)
+    from spe.publishing.game_records import attach_moneyline_quotes
+    attach_moneyline_quotes(session, rows, now=now)
     rows.sort(key=lambda r: r["kickoff_utc"])
     return {
         "as_of": now.isoformat(),
@@ -1220,6 +1234,10 @@ def _live_spread_lines(session: Session, league_id: str) -> pd.DataFrame:
             JOIN games g ON g.game_id = o.game_id
             WHERE o.market_id = 'point_spread'
               AND g.league_id = :lg
+              AND t.is_live = false
+              AND t.quality_status NOT IN ('invalid', 'quarantined')
+              AND t.captured_at < g.kickoff_utc
+              AND t.observed_at < g.kickoff_utc
             ORDER BY t.captured_at DESC
             """
         ),
@@ -1267,7 +1285,8 @@ def _coherent_spread_quotes(raw: pd.DataFrame) -> pd.DataFrame:
         paired_home = None
         paired_away = None
         for _, home_row in home_rows.iterrows():
-            opposite = away_rows[np.isclose(away_rows["line"].astype(float), -float(home_row["line"]))]
+            opposite = away_rows[np.isclose(away_rows["line"].astype(float), -float(home_row["line"]))
+                                 & (away_rows["bookmaker_id"] == home_row["bookmaker_id"])]
             if not opposite.empty:
                 paired_home = home_row
                 paired_away = opposite.iloc[0]

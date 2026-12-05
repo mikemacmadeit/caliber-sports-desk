@@ -25,6 +25,7 @@ from spe.accounts.auth import (
     public_user,
     register_user,
     remove_account,
+    verify_password,
 )
 from spe.config import settings
 
@@ -38,6 +39,7 @@ from app.billing import (
     create_checkout,
     create_portal,
     membership_price,
+    prepare_account_deletion,
 )
 from app.deps import db_session
 
@@ -225,15 +227,14 @@ def delete_account(body: DeleteAccount, request: Request, session: Session = Dep
     user = user_from_request(request, session)
     if user is None:
         raise HTTPException(401, "Log in first.")
-    if user.stripe_customer_id:
-        from app.billing import _stripe, _as_dict
-        try:
-            subscriptions = _as_dict(_stripe().Subscription.list(customer=user.stripe_customer_id, status="all", limit=100))
-        except Exception:
-            raise HTTPException(503, "Billing must be checked before deleting this account. Please try again.") from None
-        if any(s.get("status") in {"active", "trialing", "past_due", "unpaid", "incomplete"} and not s.get("cancel_at_period_end")
-               for s in subscriptions.get("data", [])):
-            raise HTTPException(409, "Cancel your subscription in billing before deleting your account.")
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(401, "Your password is incorrect.")
+    try:
+        prepare_account_deletion(session, user)
+    except BillingError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+    except Exception:
+        raise HTTPException(503, "Billing must be checked before deleting this account. Please try again.") from None
     try:
         remove_account(session, user, body.password)
     except AuthError as exc:

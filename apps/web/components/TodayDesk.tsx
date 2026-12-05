@@ -100,7 +100,9 @@ export function TodayDesk({ initial, league, date }: { initial: DeskData | null;
   function toggleSave(row: DeskCard) {
     const existing = findBookmark(saved, row);
     void changeSaved(existing || { id: row.id, player: row.player, pick: row.pick, kickoff: row.kickoff,
-      book: row.book, price: row.price, game_id: row.game_id, team: row.team, saved_at: new Date().toISOString() }, Boolean(existing));
+      book: row.book, price: row.price, game_id: row.game_id, team: row.team,
+      player_id: row.player_id, market_id: row.market, side: row.side, line: row.line, outcome_id: row.outcome_id,
+      saved_at: new Date().toISOString() }, Boolean(existing));
   }
   function changeFilter(fn: () => void) { fn(); setPage(0); setCheck(null); }
   const rows = (data?.rows || []).filter(r => !now || isOpen(r, now));

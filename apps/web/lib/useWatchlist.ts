@@ -8,7 +8,8 @@ export function useWatchlist() {
     void watchlistStore.refresh();
     const visible = () => { if (document.visibilityState === "visible") void watchlistStore.refresh(); };
     document.addEventListener("visibilitychange", visible);
-    return () => document.removeEventListener("visibilitychange", visible);
+    const timer = setInterval(visible, 60000);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
   }, []);
   return { ...state, refresh: watchlistStore.refresh, change: watchlistStore.change };
 }

@@ -23,6 +23,11 @@ class Selection(BaseModel):
     price: int | None = Field(None, ge=-100000, le=100000)
     game_id: str = Field(min_length=1, max_length=64)
     team: str | None = Field(None, max_length=32)
+    player_id: str | None = Field(None, max_length=64)
+    market_id: Literal["anytime_td", "receptions", "receiving_yards", "rushing_yards", "spread"] | None = None
+    side: Literal["yes", "no", "over", "under", "home", "away"] | None = None
+    line: float | None = Field(None, ge=-10000, le=10000, allow_inf_nan=False)
+    outcome_id: str | None = Field(None, max_length=64)
 
 
 class Change(BaseModel):
@@ -39,8 +44,11 @@ def owner(request, db):
 
 
 def entries(db, user_id):
-    return {"saved": [{**r.payload, "saved_at": as_utc(r.saved_at).isoformat()} for r in
-        db.query(WatchlistEntry).filter_by(user_id=user_id).order_by(WatchlistEntry.saved_at)]}
+    from spe.accounts.saved_results import grade_saved
+    saved = [{**r.payload, "saved_at": as_utc(r.saved_at).isoformat()} for r in
+        db.query(WatchlistEntry).filter_by(user_id=user_id).order_by(WatchlistEntry.saved_at)]
+    results = grade_saved(db, saved)
+    return {"saved": [{**row, **results[row["id"]]} for row in saved]}
 
 
 @router.get("/v1/watchlist")

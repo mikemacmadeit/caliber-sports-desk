@@ -31,7 +31,7 @@ export default async function SchedulePage({ searchParams }: {
     {!data ? <div className="plate p-5" role="status">
       <p>The schedule is temporarily unavailable.</p>
       <a className="filter-link mt-2 text-gold" href={withQuery("/schedule", { league, date: selected })}>Try again</a>
-    </div> : games.length ? <SlateBoard games={games} versions={data.model_versions} /> : <EmptyDay
+    </div> : games.length ? <SlateBoard key={`${league}:${selected}`} games={games} versions={data.model_versions} path={`/v1/slate?league=${league}&date=${selected}`} /> : <EmptyDay
       selected={selected} today={today} next={next}
       href={next ? withQuery("/schedule", { league, date: next }) : null}
     />}

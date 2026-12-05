@@ -378,7 +378,7 @@ def test_a_fewer_win_favorite_stays_on_our_side():
     assert kept["ats_pick_label"] == "Rice -2.5"
 
 
-def test_a_locked_fewer_win_favorite_flips_to_our_side():
+def test_a_locked_fewer_win_favorite_is_graded_without_reselection():
     row = attach_spread_pick(
         {
             "game_status": "final",
@@ -401,8 +401,8 @@ def test_a_locked_fewer_win_favorite_flips_to_our_side():
             "ats_locked": True,
         }
     )
-    assert row["ats_pick_label"] == "Tulane +2.5"
-    assert row["ats_pick_result"] == "correct"
+    assert row["ats_pick_label"] == "Rice -2.5"
+    assert row["ats_pick_result"] == "miss"
 
 
 def test_our_side_stays_when_that_team_has_fewer_wins():
@@ -432,7 +432,7 @@ def test_our_side_stays_when_that_team_has_fewer_wins():
     assert row["ats_basis"] == "score"
 
 
-def test_a_rebuild_flips_a_fewer_win_favorite_and_keeps_the_other_finals():
+def test_a_rebuild_keeps_all_original_final_selections():
     previous = {
         "rows": [
             {
@@ -495,8 +495,8 @@ def test_a_rebuild_flips_a_fewer_win_favorite_and_keeps_the_other_finals():
     }
     kept = keep_finished_spreads(previous, rebuilt)
     rice, charlotte = kept["rows"]
-    assert rice["ats_pick_label"] == "Tulane +2.5"
-    assert rice["ats_pick_result"] == "correct"
+    assert rice["ats_pick_label"] == "Rice -2.5"
+    assert rice["ats_pick_result"] == "miss"
     assert charlotte["ats_pick_label"] == "Charlotte +11.5"
     assert charlotte["ats_pick_result"] == "correct"
 
@@ -612,7 +612,7 @@ def test_finished_game_grades_the_spread_and_keeps_the_winner():
     assert row["ats_pick_result"] == "correct"
 
 
-def test_a_final_score_marks_the_moneyline_and_the_spread():
+def test_a_final_score_grades_saved_moneyline_without_inventing_spread():
     row = apply_recorded_result(
         {
             "game_status": "scheduled",
@@ -635,8 +635,8 @@ def test_a_final_score_marks_the_moneyline_and_the_spread():
     )
     assert row["game_status"] == "final"
     assert row["pick_result"] == "correct"
-    assert row["ats_pick_label"] == "Baltimore Ravens +8.5"
-    assert row["ats_pick_result"] == "miss"
+    assert row.get("ats_pick_label") is None
+    assert row["ats_pick_result"] is None
 
 
 def test_missing_number_has_no_spread_pick():
@@ -652,7 +652,7 @@ def test_missing_number_has_no_spread_pick():
     )
 
 
-def test_a_rookie_quarterbacks_first_start_is_faded():
+def test_rookie_qb_rule_cannot_change_started_saved_picks():
     raiders = attach_spread_pick(
         {
             "kickoff_utc": "2026-11-15T21:25:00+00:00",
@@ -679,9 +679,9 @@ def test_a_rookie_quarterbacks_first_start_is_faded():
         }
     )
     assert raiders["pick_label"] == "Seattle Seahawks to win"
-    assert raiders["ats_pick_label"] == "Seattle Seahawks -6.5"
-    assert raiders["ats_basis"] == "rookie_qb"
-    assert raiders["ats_pick_result"] == "correct"
+    assert raiders["ats_pick_label"] == "Las Vegas Raiders +6.5"
+    assert raiders["ats_basis"] == "number"
+    assert raiders["ats_pick_result"] == "miss"
 
     cardinals = attach_spread_pick(
         {
@@ -708,12 +708,12 @@ def test_a_rookie_quarterbacks_first_start_is_faded():
             "projection_withheld": False,
         }
     )
-    assert cardinals["ats_pick_label"] == "Los Angeles Rams -9.5"
-    assert cardinals["ats_pick_result"] == "correct"
+    assert cardinals["ats_pick_label"] == "Arizona Cardinals +9.5"
+    assert cardinals["ats_pick_result"] == "miss"
     assert cardinals["pick_label"] == "Los Angeles Rams to win"
 
 
-def test_a_short_dog_lays_the_points_with_the_favorite():
+def test_short_favorite_rule_cannot_change_started_saved_picks():
     patriots = attach_spread_pick(
         {
             "game_status": "final",
@@ -738,8 +738,8 @@ def test_a_short_dog_lays_the_points_with_the_favorite():
             "projection_withheld": False,
         }
     )
-    assert patriots["ats_pick_label"] == "Detroit Lions -3"
-    assert patriots["ats_pick_result"] == "correct"
+    assert patriots["ats_pick_label"] == "New England Patriots +3"
+    assert patriots["ats_pick_result"] == "miss"
     assert patriots["pick_label"] == "Detroit Lions to win"
 
     packers = attach_spread_pick(
@@ -764,7 +764,7 @@ def test_a_short_dog_lays_the_points_with_the_favorite():
     assert packers["ats_pick_result"] == "miss"
 
 
-def test_a_minus_spread_is_the_same_team_on_the_moneyline():
+def test_started_moneyline_and_spread_keep_their_independent_selections():
     jets = attach_spread_pick(
         {
             "game_status": "final",
@@ -786,8 +786,8 @@ def test_a_minus_spread_is_the_same_team_on_the_moneyline():
             "projection_withheld": False,
         }
     )
-    assert jets["pick_label"] == "New York Jets to win"
-    assert jets["pick_result"] == "correct"
+    assert jets["pick_label"] == "Miami Dolphins to win"
+    assert jets["pick_result"] == "miss"
     assert jets["ats_pick_label"] == "New York Jets -6.5"
 
     seahawks = attach_spread_pick(
@@ -813,8 +813,8 @@ def test_a_minus_spread_is_the_same_team_on_the_moneyline():
     )
     assert seahawks["favored_side"] == "home"
     assert seahawks["pick_label"] == "San Francisco 49ers to win"
-    assert seahawks["ats_pick_label"] == "San Francisco 49ers +1"
-    assert seahawks["ats_pick_result"] == "correct"
+    assert seahawks["ats_pick_label"] == "Seattle Seahawks -1"
+    assert seahawks["ats_pick_result"] == "miss"
 
 
 def test_straight_up_pick_uses_the_winner():

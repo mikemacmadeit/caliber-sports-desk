@@ -2,16 +2,32 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
-from sqlalchemy.orm import Session
+from sqlalchemy import update
+from sqlalchemy.orm import Session, object_session
 
 from spe.accounts.auth import is_subscribed, user_by_stripe_customer
 from spe.config import settings
-from spe.db.models import AccountUser, BillingCursor, BillingEvent
+from spe.db.base import as_utc, utcnow
+from spe.db.models import AccountUser, BillingCheckout, BillingCursor, BillingEvent
 
 PRODUCT_NAME = "Caliber"
+_LIVE_SUBSCRIPTIONS = {"active", "trialing", "past_due", "unpaid", "incomplete", "paused"}
+
+
+def _lock_user(session: Session, user_id: str) -> AccountUser:
+    session.flush()
+    # SQLite ignores FOR UPDATE. A no-op write provides its equivalent write lock.
+    if session.get_bind().dialect.name == "sqlite":
+        session.execute(update(AccountUser).where(AccountUser.user_id == user_id)
+                        .values(subscription_id=AccountUser.subscription_id))
+    user = session.query(AccountUser).filter_by(user_id=user_id).populate_existing().with_for_update().one_or_none()
+    if user is None or user.deleted_at:
+        raise BillingError("This account is no longer available.", status=401)
+    return user
 
 
 class BillingError(Exception):
@@ -95,18 +111,24 @@ def apply_stripe_event(session: Session, event: dict[str, Any]) -> None:
         if not customer:
             raise BillingError("Billing event has no account reference.")
         query = query.filter(AccountUser.stripe_customer_id == customer)
-    user = query.with_for_update().one_or_none()
+    user = query.populate_existing().with_for_update().one_or_none()
     if user is None:
         raise BillingError("Billing account is not available yet.", status=503)
     cursor = session.get(BillingCursor, user.user_id)
     terminal = kind == "customer.subscription.deleted"
-    if cursor and (created < cursor.event_created or (created == cursor.event_created and cursor.terminal)):
+    checkout_sub = obj.get("subscription")
+    checkout_sub_id = checkout_sub.get("id") if isinstance(checkout_sub, dict) else checkout_sub
+    replacement_checkout = kind == "checkout.session.completed" and checkout_sub_id != user.subscription_id
+    if not replacement_checkout and cursor and (created < cursor.event_created or (created == cursor.event_created and cursor.terminal)):
         return
-    # A cancellation for an old subscription must not cancel its replacement.
-    if terminal and user.subscription_id and obj.get("id") != user.subscription_id:
+    # Only a verified completed checkout may bind a replacement subscription.
+    # Updates as well as deletions from an old subscription must be ignored.
+    if kind != "checkout.session.completed" and user.subscription_id and obj.get("id") != user.subscription_id:
         return
     if kind == "checkout.session.completed":
-        _apply_checkout(session, obj)
+        if not _apply_checkout(session, obj):
+            return
+        cursor = session.get(BillingCursor, user.user_id)
     else:
         if terminal:
             obj = {**obj, "status": "canceled"}
@@ -119,25 +141,46 @@ def apply_stripe_event(session: Session, event: dict[str, Any]) -> None:
     session.flush()
 
 
-def _apply_checkout(session: Session, checkout: dict[str, Any]) -> None:
+def _apply_checkout(session: Session, checkout: dict[str, Any]) -> bool:
     user_id = checkout.get("client_reference_id") or (checkout.get("metadata") or {}).get("user_id")
     user = session.get(AccountUser, user_id) if user_id else None
     if user is None:
         user = user_by_stripe_customer(session, checkout.get("customer"))
     if user is None:
-        return
-    customer = checkout.get("customer")
-    if customer:
-        user.stripe_customer_id = str(customer)
+        raise BillingError("Billing account is not available yet.", status=503)
     subscription = checkout.get("subscription")
     if isinstance(subscription, dict):
-        apply_subscription(user, subscription)
-        return
-    if subscription and stripe_ready():
-        stripe = _stripe()
-        apply_subscription(user, stripe.Subscription.retrieve(str(subscription)))
-        return
-    raise BillingError("Subscription details are not available yet. Try again shortly.", status=503)
+        data = subscription
+    elif subscription and stripe_ready():
+        data = _as_dict(_stripe().Subscription.retrieve(str(subscription)))
+    else:
+        raise BillingError("Subscription details are not available yet. Try again shortly.", status=503)
+    incoming_id = data.get("id")
+    if not incoming_id:
+        raise BillingError("Subscription details are not available yet. Try again shortly.", status=503)
+    replacing = bool(user.subscription_id and user.subscription_id != incoming_id)
+    if replacing:
+        # A historical success URL is not permission to replace the current plan.
+        # Fetch both subscriptions' current state and require a newer replacement.
+        existing = _as_dict(_stripe().Subscription.retrieve(user.subscription_id))
+        apply_subscription(user, existing)
+        old_created, new_created = existing.get("created"), data.get("created")
+        if (existing.get("status") in _LIVE_SUBSCRIPTIONS
+                or not isinstance(old_created, int) or not isinstance(new_created, int)
+                or new_created <= old_created):
+            return False
+    customer = data.get("customer") or checkout.get("customer")
+    if user.stripe_customer_id and customer and user.stripe_customer_id != customer:
+        raise BillingError("The checkout customer does not match this account.", status=409)
+    apply_subscription(user, data)
+    if customer:
+        user.stripe_customer_id = str(customer)
+    if replacing:
+        # Event ordering applies within a subscription, never across replacements.
+        cursor = session.get(BillingCursor, user.user_id)
+        if cursor:
+            cursor.event_created, cursor.terminal = 0, False
+    return True
 
 
 def _apply_subscription_event(session: Session, sub: dict[str, Any]) -> None:
@@ -147,6 +190,10 @@ def _apply_subscription_event(session: Session, sub: dict[str, Any]) -> None:
         user = user_by_stripe_customer(session, sub.get("customer"))
     if user is None:
         return
+    # Stripe events can arrive out of order or share a timestamp. In production,
+    # reconcile nonterminal updates from Stripe instead of replaying old snapshots.
+    if stripe_ready() and sub.get("status") != "canceled":
+        sub = _as_dict(_stripe().Subscription.retrieve(str(sub["id"])))
     apply_subscription(user, sub)
 
 
@@ -204,13 +251,122 @@ def _web_origin() -> str:
 
 
 def create_checkout(user: AccountUser) -> str:
+    session = object_session(user)
+    if session is None:
+        raise BillingError("Account storage is unavailable. Please try again.", status=503)
+    user = _lock_user(session, user.user_id)
     if is_subscribed(user):
         raise BillingError("Your subscription is already active. Use billing to manage it.", status=409)
     if not user.email_verified_at:
         raise BillingError("Verify your email before subscribing.", status=403)
     stripe = _stripe()
+    pending = session.get(BillingCheckout, user.user_id)
+    if not user.stripe_customer_id:
+        # The old release created sessions with customer_email. Those still-open
+        # links have no customer ID and cannot be found by a customer-filtered list.
+        if pending and pending.session_id:
+            previous = _as_dict(stripe.checkout.Session.retrieve(pending.session_id))
+            if previous.get("status") == "open":
+                return _checkout_url(previous)
+        elif pending is None:
+            legacy = _as_dict(stripe.checkout.Session.list(status="open", limit=100))
+            if legacy.get("has_more"):
+                raise BillingError("Existing checkout links need review before another purchase.", status=409)
+            matches = [row for row in legacy.get("data", [])
+                       if row.get("client_reference_id") == user.user_id]
+            if len(matches) > 1:
+                raise BillingError("Existing checkout links need review before another purchase.", status=409)
+            if matches:
+                existing = matches[0]
+                if existing.get("customer"):
+                    user.stripe_customer_id = str(existing["customer"])
+                session.add(BillingCheckout(user_id=user.user_id, attempt_id=uuid4().hex,
+                    parameters={}, session_id=existing["id"], created_at=utcnow()))
+                session.flush()
+                return _checkout_url(existing)
+    # A customer belongs to the account before any payable session is created.
+    # If creation's response is lost, its stable key safely recovers the customer.
+    if not user.stripe_customer_id:
+        customer = _as_dict(stripe.Customer.create(email=user.email, metadata={"user_id": user.user_id},
+                            idempotency_key=f"customer:{user.user_id}"))
+        if not customer.get("id"):
+            raise BillingError("Billing could not prepare your account. Please retry.", status=503)
+        user.stripe_customer_id = str(customer["id"])
+    subscriptions = _as_dict(stripe.Subscription.list(customer=user.stripe_customer_id, status="all", limit=100))
+    if subscriptions.get("has_more"):
+        raise BillingError("Your billing history needs review before another checkout.", status=409)
+    if any(s.get("status") in _LIVE_SUBSCRIPTIONS for s in subscriptions.get("data", [])):
+        raise BillingError("You already have a subscription to manage in billing.", status=409)
+    if pending and pending.session_id:
+        previous = _as_dict(stripe.checkout.Session.retrieve(pending.session_id))
+        if previous.get("status") == "open":
+            return _checkout_url(previous)
+        previous_sub = previous.get("subscription")
+        previous_sub_id = previous_sub.get("id") if isinstance(previous_sub, dict) else previous_sub
+        ended = any(s.get("id") == previous_sub_id and s.get("status") in {"canceled", "incomplete_expired"}
+                    for s in subscriptions.get("data", []))
+        if previous.get("status") != "expired" and not (previous.get("status") == "complete" and ended):
+            raise BillingError("A checkout has already completed. Refresh your membership or open billing.", status=409)
+        # Another attempt needs a confirmed expiry or an ended subscription.
+        session.delete(pending)
+        session.flush()
+        pending = None
+    if pending is None:
+        # Adopt a still-open checkout made by an earlier release. Do not create
+        # another payable link while one is already available for this customer.
+        previous = _as_dict(stripe.checkout.Session.list(customer=user.stripe_customer_id, status="open", limit=100))
+        if previous.get("has_more") or len(previous.get("data", [])) > 1:
+            raise BillingError("Existing checkout links need review before another purchase.", status=409)
+        if previous.get("data"):
+            existing = _as_dict(previous["data"][0])
+            if existing.get("client_reference_id") != user.user_id:
+                raise BillingError("Existing checkout details need review.", status=409)
+            pending = BillingCheckout(user_id=user.user_id, attempt_id=uuid4().hex,
+                parameters={}, session_id=existing["id"], created_at=utcnow())
+            session.add(pending)
+            session.flush()
+            return _checkout_url(existing)
+    if pending is not None:
+        if utcnow() - as_utc(pending.created_at) >= timedelta(hours=23):
+            # Stripe may prune idempotency keys after 24h. Never replay an unknown
+            # creation beyond that guarantee or silently issue a new payable link.
+            raise BillingError("An earlier checkout could not be confirmed. Billing needs review before retrying.", status=409)
+        params = pending.parameters
+    else:
+        params = _checkout_parameters(user)
+        pending = BillingCheckout(user_id=user.user_id, attempt_id=uuid4().hex,
+                                  parameters=params, created_at=utcnow())
+        session.add(pending)
+    attempt_id = pending.attempt_id
+    # This durable reservation survives request rollback, process termination and
+    # lost Stripe responses. Concurrent requests reuse the exact same parameters.
+    session.commit()
+    try:
+        created = _as_dict(stripe.checkout.Session.create(**params, idempotency_key=f"checkout:{attempt_id}"))
+    except Exception as exc:
+        raise BillingError("Checkout could not be confirmed. Retry to safely reuse the same checkout.", status=503) from exc
+    url = _checkout_url(created)
+    if not created.get("id"):
+        raise BillingError("Checkout could not be confirmed. Please retry.", status=503)
+    _lock_user(session, user.user_id)
+    current = session.get(BillingCheckout, user.user_id, populate_existing=True)
+    if current is None or current.attempt_id != attempt_id:
+        raise BillingError("Checkout changed while processing. Please refresh your account.", status=409)
+    current.session_id = str(created["id"])
+    session.flush()
+    return url
+
+
+def _checkout_url(checkout: dict[str, Any]) -> str:
+    url = checkout.get("url")
+    if not isinstance(url, str) or not url.startswith("https://checkout.stripe.com/"):
+        raise BillingError("Stripe did not return a checkout link.", status=502)
+    return url
+
+
+def _checkout_parameters(user: AccountUser) -> dict[str, Any]:
     origin = _web_origin()
-    params: dict[str, Any] = {
+    return {
         "mode": "subscription",
         "client_reference_id": user.user_id,
         "line_items": [_line_item()],
@@ -219,24 +375,49 @@ def create_checkout(user: AccountUser) -> str:
         "metadata": {"user_id": user.user_id},
         "subscription_data": {"metadata": {"user_id": user.user_id}},
         "allow_promotion_codes": True,
+        "customer": user.stripe_customer_id,
     }
-    if user.stripe_customer_id:
-        subscriptions = stripe.Subscription.list(customer=user.stripe_customer_id, status="all", limit=100)
-        if any(s.get("status") in {"active", "trialing", "past_due", "unpaid", "incomplete"}
-               for s in _as_dict(subscriptions).get("data", [])):
-            raise BillingError("You already have a subscription to manage in billing.", status=409)
-        params["customer"] = user.stripe_customer_id
-    else:
-        params["customer_email"] = user.email
-    # Stable parameters/key allow retries and double clicks to reuse one checkout.
-    import time
-    window = int(time.time()) // (30 * 60)
-    params["expires_at"] = (window + 2) * 30 * 60
-    created = stripe.checkout.Session.create(**params, idempotency_key=f"checkout:{user.user_id}:{window}")
-    url = created.get("url") if isinstance(created, dict) else created.url
-    if not url:
-        raise BillingError("Stripe did not return a checkout link.", status=502)
-    return str(url)
+
+
+def prepare_account_deletion(session: Session, user: AccountUser) -> None:
+    """Revoke payable checkout links before removing their owner's login."""
+    user = _lock_user(session, user.user_id)
+    pending = session.get(BillingCheckout, user.user_id)
+    if pending is not None and not pending.session_id:
+        raise BillingError("An earlier checkout is still being confirmed. Resolve it in billing before deleting your account.", status=409)
+    if not user.stripe_customer_id and pending is None and not stripe_ready():
+        return
+    stripe = _stripe()
+    if not user.stripe_customer_id:
+        if pending:
+            candidates = [_as_dict(stripe.checkout.Session.retrieve(pending.session_id))]
+        else:
+            legacy = _as_dict(stripe.checkout.Session.list(status="open", limit=100))
+            if legacy.get("has_more"):
+                raise BillingError("Existing checkout links need review before deleting this account.", status=409)
+            candidates = [row for row in legacy.get("data", []) if row.get("client_reference_id") == user.user_id]
+        for previous in candidates:
+            if previous.get("status") == "open":
+                expired = _as_dict(stripe.checkout.Session.expire(previous["id"]))
+                if expired.get("status") != "expired":
+                    raise BillingError("A checkout could not be canceled. Please retry.", status=409)
+            elif previous.get("status") != "expired":
+                raise BillingError("Confirm your completed checkout before deleting this account.", status=409)
+        return
+    sessions = _as_dict(stripe.checkout.Session.list(customer=user.stripe_customer_id, status="open", limit=100))
+    if sessions.get("has_more"):
+        raise BillingError("Billing must review outstanding checkout links before deleting this account.", status=409)
+    for checkout in sessions.get("data", []):
+        expired = _as_dict(stripe.checkout.Session.expire(checkout["id"]))
+        if expired.get("status") != "expired":
+            raise BillingError("A checkout could not be canceled. Please retry before deleting your account.", status=409)
+    # Check after expiry: a checkout completing concurrently must block deletion.
+    subscriptions = _as_dict(stripe.Subscription.list(customer=user.stripe_customer_id, status="all", limit=100))
+    if subscriptions.get("has_more") or any(
+        s.get("status") in _LIVE_SUBSCRIPTIONS and not s.get("cancel_at_period_end")
+        for s in subscriptions.get("data", [])
+    ):
+        raise BillingError("Cancel your subscription in billing before deleting your account.", status=409)
 
 
 def create_portal(user: AccountUser) -> str:
@@ -255,6 +436,7 @@ def create_portal(user: AccountUser) -> str:
 
 
 def confirm_checkout(session: Session, user: AccountUser, checkout_session_id: str) -> AccountUser:
+    user = _lock_user(session, user.user_id)
     stripe = _stripe()
     checkout = _as_dict(stripe.checkout.Session.retrieve(checkout_session_id))
     owner = checkout.get("client_reference_id") or (checkout.get("metadata") or {}).get("user_id")

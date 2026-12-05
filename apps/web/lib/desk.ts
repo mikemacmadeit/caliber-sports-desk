@@ -18,6 +18,7 @@ export type DeskCard = {
   evidence: { label: string; value: string; source: string }[]; risks: string[];
   offers: { book: string; price: number; verified_at: string | null; valid_until?: string | null; current: boolean }[];
   changes: DeskChange[];
+  player_id?: string | null; side?: string | null; line?: number | null;
 };
 export type DeskGame = {
   id: string; league: string; matchup: string; kickoff: string;
@@ -38,6 +39,13 @@ export type SavedSelection = Pick<DeskCard, "id" | "player" | "pick" | "kickoff"
   saved_at: string;
   team?: string;
   team_mark?: DeskMark | null;
+  player_id?: string | null;
+  market_id?: string | null;
+  side?: string | null;
+  line?: number | null;
+  outcome_id?: string | null;
+  result?: "win" | "loss" | "push" | "void" | "pending";
+  result_reason?: string | null;
 };
 export const odds = (n: number | null) => n == null ? "—" : n > 0 ? `+${n}` : String(n);
 export const pct = (n: number | null) => n == null ? "—" : `${(n * 100).toFixed(1)}%`;

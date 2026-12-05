@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from spe.db.base import new_id
-from spe.db.models import Bookmaker, Game, OddsTick, Outcome
+from spe.db.models import Bookmaker, Game, OddsTick, Outcome, Market
 from spe.ingest.ats_scores import ensure_point_spread_market
 
 log = logging.getLogger(__name__)
@@ -69,6 +69,10 @@ def store_public_spreads(
     """Save scoreboard spreads onto games we already have. Returns ticks written."""
     now = now or datetime.now(UTC)
     ensure_point_spread_market(session)
+    if session.get(Market, "moneyline") is None:
+        session.add(Market(market_id="moneyline", market_type="game_moneyline", stat="game_winner",
+            grading_rule="Saved team wins the final game; a tie pushes and a canceled game is void.", odds_api_key="h2h"))
+        session.flush()
     fetch_closes = quotes is None
     if quotes is None:
         quotes = _fetch_quotes(now, leagues)
@@ -97,13 +101,18 @@ def _write_quotes(session: Session, quotes: list[dict[str, Any]], now: datetime)
             session.add(Bookmaker(bookmaker_id=book, name=book))
             session.flush()
         kick = as_utc(game.kickoff_utc)
-        # A game that already started keeps the close, not a number taken after kickoff.
-        stamp = kick - timedelta(minutes=1) if kick is not None and now >= kick else now
+        # Observation time is factual. Downloading a closing quote after the game
+        # does not establish that the app had that price before kickoff.
+        stamp = now
         for side, line, price in (
             ("home", quote["home_line"], quote["home_price"]),
             ("away", quote["away_line"], quote["away_price"]),
         ):
             written += _save_side(session, game, side, float(line), int(price), book, stamp)
+        for side in ("home", "away"):
+            price = quote.get(f"{side}_moneyline")
+            if price is not None:
+                written += _save_side(session, game, side, None, int(price), book, stamp, market="moneyline")
     session.flush()
     return written
 
@@ -199,24 +208,29 @@ def _parse_odds(odds: dict[str, Any]) -> dict[str, Any] | None:
         "home_price": home_price,
         "away_price": away_price,
         "bookmaker_id": book,
+        **{f"{side}_moneyline": price for side in ("home", "away")
+           if (price := _american((((odds.get("moneyline") or {}).get(side) or {}).get("close") or {}).get("odds")
+                or (odds.get(f"{side}TeamOdds") or {}).get("moneyLine"))) is not None},
     }
 
 
 def _number(value: Any) -> float | None:
+    import math
     if value is None:
         return None
     text = str(value).strip().replace("+", "")
     if not text:
         return None
     try:
-        return float(text)
+        number = float(text)
+        return number if math.isfinite(number) else None
     except ValueError:
         return None
 
 
 def _american(value: Any) -> int | None:
     number = _number(value)
-    if number is None:
+    if number is None or abs(number) < 100:
         return None
     return int(round(number))
 
@@ -225,16 +239,18 @@ def _save_side(
     session: Session,
     game: Game,
     side: str,
-    line: float,
+    line: float | None,
     price: int,
     book: str,
     now: datetime,
+    *, market: str = "point_spread",
 ) -> int:
+    from spe.db.base import as_utc
     outcome = (
         session.query(Outcome)
         .filter(
             Outcome.game_id == game.game_id,
-            Outcome.market_id == "point_spread",
+            Outcome.market_id == market,
             Outcome.side == side,
             Outcome.line == line,
         )
@@ -243,12 +259,12 @@ def _save_side(
     if outcome is None:
         outcome = Outcome(
             outcome_id=new_id(),
-            market_id="point_spread",
+            market_id=market,
             game_id=game.game_id,
             player_id=None,
             side=side,
             line=line,
-            description=f"{side} {line:+g}",
+            description=f"{side} {line:+g}" if line is not None else f"{side} to win",
         )
         session.add(outcome)
         session.flush()
@@ -259,17 +275,14 @@ def _save_side(
         .first()
     )
     if latest is not None and latest.price_american == price:
-        from spe.db.base import as_utc
-
         stored = as_utc(latest.captured_at)
-        # Keep the earliest pregame stamp. Moving it forward can push a close past kickoff.
-        if stored is None or stored > now:
+        # Renew a pregame quote only while the game remains pregame. Do not
+        # rewrite an old observation with a final scoreboard download.
+        kick = as_utc(game.kickoff_utc)
+        if stored is not None and stored <= now and kick is not None and now < kick:
             latest.observed_at = now
-            latest.captured_at = now
-            latest.source_at = now
-            latest.effective_at = now
-        latest.quality_status = "ok"
-        return 1
+            latest.quality_status = "ok"
+            return 1
     session.add(
         OddsTick(
             tick_id=new_id(),
@@ -278,7 +291,7 @@ def _save_side(
             price_american=price,
             captured_at=now,
             source_at=now,
-            is_live=False,
+            is_live=as_utc(game.kickoff_utc) <= now,
             credit_cost=0,
             provider="espn",
             provider_record_id=f"espn:{game.game_id}:{book}:{side}:{line}",

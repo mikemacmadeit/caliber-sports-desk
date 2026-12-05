@@ -40,7 +40,7 @@ def test_migrated_postgres_schema_matches_models(pgdb):
     engine = pgdb.get_bind()
     with engine.connect() as conn:
         version = conn.execute(text("SELECT version_num FROM public.alembic_version")).scalar_one()
-        assert version == "20261205_05"
+        assert version == "20261205_07"
     inspector = inspect(engine)
     for table in Base.metadata.sorted_tables:
         columns = {c["name"] for c in inspector.get_columns(table.name, schema="public")}

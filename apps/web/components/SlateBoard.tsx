@@ -4,14 +4,22 @@ import { useMemo, useState } from "react";
 import { GameCard } from "@/components/GameCard";
 import type { SlateGame } from "@/lib/api";
 import { presentTeam } from "@/lib/teams";
+import { useBoardResource } from "@/lib/useBoardResource";
+import { collapseSlateGames } from "@/lib/sameGame";
+import type { SlateResponse } from "@/lib/api";
 
 export function SlateBoard({
-  games,
-  versions,
+  games: initialGames,
+  versions: initialVersions,
+  path,
 }: {
   games: SlateGame[];
   versions: Record<string, string>;
+  path: string;
 }) {
+  const resource = useBoardResource<SlateResponse>(path);
+  const games = useMemo(() => resource.data ? collapseSlateGames(resource.data.games) : initialGames, [resource.data, initialGames]);
+  const versions = resource.data?.model_versions || initialVersions;
   const [query, setQuery] = useState("");
   const [conference, setConference] = useState("all");
   const conferences = useMemo(() => {
@@ -25,9 +33,9 @@ export function SlateBoard({
       .filter((game) => !needle || gameText(game).includes(needle))
       .sort((a, b) => +new Date(a.kickoff_utc) - +new Date(b.kickoff_utc));
   }, [games, query, conference]);
-  const live = visible.filter((game) => game.status === "in_progress");
-  const finals = visible.filter((game) => game.status === "final");
-  const upcoming = visible.filter((game) => game.status !== "in_progress" && game.status !== "final");
+  const live = visible.filter((game) => ["in_progress", "halftime", "live"].includes(game.status));
+  const finals = visible.filter((game) => ["final", "post"].includes(game.status));
+  const upcoming = visible.filter((game) => !["in_progress", "halftime", "live", "final", "post"].includes(game.status));
   const featured = live[0] ?? upcoming[0] ?? finals[0];
   const restLive = live.filter((game) => game.game_id !== featured?.game_id);
   const rest = upcoming.filter((game) => game.game_id !== featured?.game_id);
@@ -60,6 +68,7 @@ export function SlateBoard({
 
   return (
     <div className="space-y-8">
+      {resource.error ? <p role="alert" className="text-sm text-amber-200">The schedule could not refresh. Showing the last loaded status. <button className="min-h-11 text-gold" disabled={resource.loading} onClick={resource.retry}>Retry schedule</button></p> : null}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <input

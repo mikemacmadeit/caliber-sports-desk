@@ -116,6 +116,7 @@ def card(row, now):
     return {
         "id": selection_key(row), "legacy_selection_ids": row.get("legacy_selection_ids", []), "outcome_id": row.get("outcome_id"), "game_id": row["game_id"],
         "league": row["league_id"], "player": row.get("player_name") or "Player", "team": row.get("team"),
+        "player_id": row.get("player_id"), "side": row.get("side"), "line": row.get("line"),
         "opponent": row.get("opponent"), "matchup": f"{row.get('away_abbr', '?')} at {row.get('home_abbr', '?')}",
         "team_mark": public_mark(row.get("team_mark")), "opponent_mark": public_mark(row.get("opponent_mark")),
         "away_abbr": row.get("away_abbr") or None, "home_abbr": row.get("home_abbr") or None,
