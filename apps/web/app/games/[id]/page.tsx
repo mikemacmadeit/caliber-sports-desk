@@ -1,5 +1,6 @@
 import { BackLink } from "@/components/BackLink";
 import { LockedCall } from "@/components/LockedCall";
+import { PlayHero, loadOpenedPlay } from "@/components/PlayHero";
 import { PublicRecord } from "@/components/PublicRecord";
 import { GameMarkets } from "@/components/GameMarkets";
 import { PickPair } from "@/components/CallCard";
@@ -12,32 +13,52 @@ import { TodayPropPicks } from "@/components/TodayPropPicks";
 import { UsagePanel } from "@/components/UsagePanel";
 import { AtsRow } from "@/components/AtsBoard";
 import { apiGet, type GameDetail } from "@/lib/api";
-import { keepDogWeLiked, layingPointsWins, postedSpread } from "@/lib/gradeCalls";
 import { collapseAtsRows } from "@/lib/sameGame";
 import { cToF, kickoff, kickoffDate, mpsToMph } from "@/lib/format";
 import { recommendationCopy, reasonLabel } from "@/lib/labels";
 import { presentTeam } from "@/lib/teams";
 
-export default async function GamePage({ params }: { params: Promise<{ id: string }> }) {
+type SearchParams = Record<string, string | string[] | undefined>;
+
+function one(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export default async function GamePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<SearchParams>;
+}) {
   const { id } = await params;
+  const query = await searchParams;
   const data = await apiGet<GameDetail>(`/v1/games/${id}`);
   const g = data.game;
   const away = presentTeam(g.away);
   const home = presentTeam(g.home);
-  const card = await loadCard(g.league_id, g.game_id);
+  const card = await loadCard(g.league_id, g.game_id, kickoffDate(g.kickoff_utc));
+  const opened = await loadOpenedPlay(
+    { play: one(query.play), player: one(query.player), market: one(query.market), date: kickoffDate(g.kickoff_utc) },
+    g.league_id,
+    g.game_id,
+    card,
+  );
   const explanation = data.research?.explanations?.[0];
   const call = recommendationCopy(explanation?.recommendation_status);
   const weatherTitle =
     data.weather?.quality_status === "observed_not_forecast" ? "Observed weather" : "Kickoff weather";
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-6">
       <div>
         <BackLink />
+        <h1 className="sr-only">{away.city} {away.nick} at {home.city} {home.nick}</h1>
+        {opened ? <div className="mt-4"><PlayHero play={opened} /></div> : null}
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <LeagueBadge league={g.league_id} />
           <TierChip tier={g.data_tier} />
-          <span className="font-mono text-[11px] uppercase tracking-wider text-mute">
+          <span className="font-mono text-xs uppercase tracking-wider text-mute">
             {kickoff(g.kickoff_utc)}
           </span>
         </div>
@@ -46,7 +67,7 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
           <div className="flex items-center gap-4">
             <TeamMark team={away} size="lg" />
             <div>
-              <div className="font-display text-5xl uppercase leading-none tracking-tight sm:text-8xl">
+              <div className="font-display text-5xl uppercase leading-none tracking-tight sm:text-6xl">
                 {away.abbr}
               </div>
               <div className="mt-2 text-sm text-mute">
@@ -54,11 +75,11 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
               </div>
             </div>
           </div>
-          <div className="font-mono text-[11px] uppercase tracking-[0.32em] text-signal">at</div>
+          <div className="font-mono text-xs uppercase tracking-[0.32em] text-signal">at</div>
           <div className="flex items-center gap-4">
             <TeamMark team={home} size="lg" />
             <div>
-              <div className="font-display text-5xl uppercase leading-none tracking-tight sm:text-8xl">
+              <div className="font-display text-5xl uppercase leading-none tracking-tight sm:text-6xl">
                 {home.abbr}
               </div>
               <div className="mt-2 text-sm text-mute">
@@ -88,9 +109,24 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
         </div>
       </div>
 
+      <section className="space-y-3">
+        <div>
+          <p className="kicker">Priced outcomes</p>
+          <h2 className="mt-2 font-display text-4xl uppercase leading-none tracking-wide">Player markets</h2>
+          <p className="mt-2 max-w-2xl text-sm text-mute">
+            Filter by market type. Chances are model estimates. A price is required to compare potential value.
+          </p>
+        </div>
+        {data.locked ? (
+          <LockedCall title="Player markets are locked" detail="Prices and the model number open at kickoff. Subscribers see them now." />
+        ) : (
+          <GameMarkets rows={data.props} />
+        )}
+      </section>
+
       <details className="plate p-5 sm:p-6">
-        <summary className="cursor-pointer font-display text-3xl uppercase leading-none tracking-wide">
-          The lab
+        <summary className="min-h-11 content-center cursor-pointer font-display text-3xl uppercase leading-none tracking-wide">
+          Matchup details and model evidence
         </summary>
         <p className="mt-3 max-w-2xl text-sm text-mute">
           Weather, who is out, and where the model and the price disagree. The call above is the published number.
@@ -125,7 +161,7 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
                 : "Open the research brief below for the full read. Probabilities stay on the official number."}
             </p>
           </div>
-          <div className="grid min-w-[12rem] gap-2 text-right font-mono text-[11px] uppercase tracking-wider text-mute">
+          <div className="grid min-w-[12rem] gap-2 text-right font-mono text-xs uppercase tracking-wider text-mute">
             <span>{data.props.length} player markets</span>
             <span>{data.model_disagreement.length} model–market gaps</span>
             <span>
@@ -160,7 +196,7 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
                 </div>
                 <div>
                   <div className="text-base text-paper">{data.weather.summary || "Conditions on file"}</div>
-                  <div className="mt-1 font-mono text-[11px] uppercase tracking-wider text-mute">
+                  <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">
                     Roof {data.weather.roof_status}
                   </div>
                 </div>
@@ -189,7 +225,7 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
                   }
                 />
               </dl>
-              <p className="font-mono text-[10px] uppercase tracking-wider text-mute">
+              <p className="font-mono text-xs uppercase tracking-wider text-mute">
                 Issued {kickoff(data.weather.issued_at)}
               </p>
               {(data.weather.alerts ?? []).map((alert) => (
@@ -217,15 +253,15 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
             </div>
           ) : (
             <ul className="space-y-3">
-              {data.injuries.map((i) => (
-                <li key={i.player_id + i.reported_at} className="border-b border-white/5 pb-3 last:border-0 last:pb-0">
+              {data.injuries.map((i, index) => (
+                <li key={`${i.player_id}-${i.reported_at}-${index}`} className="border-b border-white/5 pb-3 last:border-0 last:pb-0">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="font-medium">{i.player_name}</span>
-                    <span className="font-mono text-[11px] uppercase tracking-wider text-heat">
+                    <span className="font-mono text-xs uppercase tracking-wider text-heat">
                       {i.designation.replaceAll("_", " ")}
                     </span>
                   </div>
-                  <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">
+                  <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">
                     {Math.round(i.confidence * 100)}% confidence · {i.source.replaceAll("_", " ")}
                     {!i.coverage_complete ? " · coverage incomplete" : ""}
                   </div>
@@ -261,20 +297,6 @@ export default async function GamePage({ params }: { params: Promise<{ id: strin
       </section>
       </details>
 
-      <section className="space-y-3">
-        <div>
-          <p className="kicker">Priced outcomes</p>
-          <h2 className="mt-2 font-display text-4xl uppercase leading-none tracking-wide">Player markets</h2>
-          <p className="mt-2 max-w-2xl text-sm text-mute">
-            Filter by market type. Probability is the official model number; EV needs a book price.
-          </p>
-        </div>
-        {data.locked ? (
-          <LockedCall title="Player markets are locked" detail="Prices and the model number open at kickoff. Subscribers see them now — $19.99 a month." />
-        ) : (
-          <GameMarkets rows={data.props} />
-        )}
-      </section>
     </div>
   );
 }
@@ -302,7 +324,7 @@ function firstSentence(text: string): string {
 
 function Fact({ children }: { children: React.ReactNode }) {
   return (
-    <span className="border border-white/10 bg-ink-950 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.16em] text-mute">
+    <span className="border border-white/10 bg-ink-950 px-2.5 py-1 font-mono text-xs uppercase tracking-[0.16em] text-mute">
       {children}
     </span>
   );
@@ -357,15 +379,15 @@ type CardRow = {
   projection_withheld?: boolean;
 };
 
-async function loadCard(leagueId: string, gameId: string): Promise<CardRow | null> {
+async function loadCard(leagueId: string, gameId: string, date: string): Promise<CardRow | null> {
   try {
-    const board = await apiGet<{ rows: CardRow[] }>(`/v1/ats?league=${leagueId}`, 20000);
+    const board = await apiGet<{ rows: CardRow[] }>(`/v1/ats?league=${leagueId}&date=${date}`, 20000);
     const collapsed = collapseAtsRows(board.rows as AtsRow[]);
     const exact = collapsed.find((row) => row.game_id === gameId);
     if (exact) return exact;
     const source = board.rows.find((row) => row.game_id === gameId);
     if (!source) return null;
-    return collapsed.find((row) => row.home_team === source.home_team && row.away_team === source.away_team) ?? source;
+    return collapsed.find((row) => kickoffDate(row.kickoff_utc) === date && row.home_team === source.home_team && row.away_team === source.away_team) ?? source;
   } catch {
     return null;
   }
@@ -380,7 +402,7 @@ function CardReadout({
   awayColor: string;
   homeColor: string;
 }) {
-  const card = layingPointsWins(keepDogWeLiked(postedSpread(row)));
+  const card = row;
   const settled = card.game_status === "final";
   if (row.locked) {
     return (
@@ -395,7 +417,7 @@ function CardReadout({
       <span aria-hidden className="absolute bottom-0 right-0 top-0 w-1.5" style={{ background: homeColor }} />
       <PickPair row={card} />
       {settled && card.away_score != null && card.home_score != null ? (
-        <p className="mt-3 font-mono text-[11px] uppercase tracking-wider text-mute">
+        <p className="mt-3 font-mono text-xs uppercase tracking-wider text-mute">
           Final {row.away_score}–{row.home_score}
         </p>
       ) : (
@@ -415,7 +437,7 @@ function CardReadout({
 function Metric({ label, value }: { label: string; value: string }) {
   return (
     <div className="border border-white/5 bg-black/20 px-3 py-2">
-      <dt className="font-mono text-[10px] uppercase tracking-wider text-mute">{label}</dt>
+      <dt className="font-mono text-xs uppercase tracking-wider text-mute">{label}</dt>
       <dd className="mt-1 text-sm text-paper">{value}</dd>
     </div>
   );

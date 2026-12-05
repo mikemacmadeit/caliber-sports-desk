@@ -15,12 +15,12 @@ export function LeagueToggle({
   extra?: Record<string, string | undefined>;
 }) {
   const opts = [
-    { id: "all", label: "Both" },
+    { id: "all", label: "All" },
     { id: "nfl", label: "NFL" },
-    { id: "fbs", label: "FBS" },
+    { id: "fbs", label: "College" },
   ];
   return (
-    <div className="inline-flex border border-white/10 bg-ink-950 p-1">
+    <nav aria-label="League" className="flex w-full max-w-full rounded-lg border border-white/10 bg-ink-950 p-1 sm:inline-flex sm:w-auto">
       {opts.map((o) => {
         const href = withQuery(basePath, {
           league: o.id,
@@ -32,14 +32,14 @@ export function LeagueToggle({
           <Link
             key={o.id}
             href={href}
-            className={`px-4 py-1.5 font-display text-lg uppercase tracking-wide ${
-              active ? "bg-gold text-ink-950" : "text-mute hover:text-paper"
-            }`}
+            aria-current={active ? "true" : undefined}
+            aria-label={o.id === "fbs" ? "College football (FBS)" : o.id === "all" ? "All leagues" : "NFL"}
+            className={`inline-flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-md px-2 text-center text-sm font-medium leading-tight sm:flex-none sm:px-4 ${active ? "bg-gold text-ink-950" : "text-mute hover:text-paper"}`}
           >
             {o.label}
           </Link>
         );
       })}
-    </div>
+    </nav>
   );
 }

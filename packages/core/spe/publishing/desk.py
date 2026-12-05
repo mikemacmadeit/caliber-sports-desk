@@ -1,8 +1,8 @@
 """Price-aware research cards built only from completed worker snapshots."""
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 
+from spe.publishing.bookmark_identity import selection_key, unambiguous_aliases
 from spe.db.base import as_utc
 from spe.market.odds import american_to_decimal, american_to_implied, ev_per_dollar
 from spe.publishing.policy import annotate, finite
@@ -23,11 +23,6 @@ REASONS = {
     "demo_data": "This is demonstration data.",
     "unsupported_market_or_side": "This market is not supported for qualification.",
 }
-
-
-def selection_key(row):
-    value = [row.get(k) for k in ("game_id", "player_id", "market_id", "side", "line")]
-    return sha256(repr(value).encode()).hexdigest()[:24]
 
 
 def with_offer(row, offer):
@@ -119,7 +114,7 @@ def card(row, now):
                        "verified_at": checked["verified_at"], "valid_until": checked["valid_until"],
                        "current": checked["age_minutes"] is not None and "price_not_verified_recently" not in checked["reasons"]})
     return {
-        "id": selection_key(row), "outcome_id": row.get("outcome_id"), "game_id": row["game_id"],
+        "id": selection_key(row), "legacy_selection_ids": row.get("legacy_selection_ids", []), "outcome_id": row.get("outcome_id"), "game_id": row["game_id"],
         "league": row["league_id"], "player": row.get("player_name") or "Player", "team": row.get("team"),
         "opponent": row.get("opponent"), "matchup": f"{row.get('away_abbr', '?')} at {row.get('home_abbr', '?')}",
         "team_mark": public_mark(row.get("team_mark")), "opponent_mark": public_mark(row.get("opponent_mark")),
@@ -140,6 +135,9 @@ def card(row, now):
 def build(rows, *, now=None, book=None, market=None, search=None, saved=None, offset=0, limit=30):
     now = as_utc(now) or datetime.now(UTC)
     available_books, cards = set(), []
+    # Legacy Home IDs used display names. Only alias an ID when the complete
+    # source board resolves it to one canonical selection, before filtering.
+    aliases_by_key = unambiguous_aliases(rows)
     market_keys = {key: set() for key in LABELS}
     for original in rows:
         if original.get("market_id") not in LABELS or original.get("data_tier") == "demo":
@@ -153,7 +151,8 @@ def build(rows, *, now=None, book=None, market=None, search=None, saved=None, of
         matching = [o for o in offers if not book or o.get("bookmaker") == book]
         if not matching or (market and original.get("market_id") != market):
             continue
-        if saved is not None and selection_key(original) not in saved:
+        aliases = aliases_by_key.get(selection_key(original), [])
+        if saved is not None and not ({selection_key(original), *aliases} & saved):
             continue
         if search and search.casefold() not in " ".join(str(original.get(k) or "") for k in ("player_name", "team", "opponent", "away_abbr", "home_abbr")).casefold():
             continue
@@ -163,6 +162,7 @@ def build(rows, *, now=None, book=None, market=None, search=None, saved=None, of
             american_to_decimal(int(r["book_price"])) if finite(r.get("book_price")) is not None and abs(float(r["book_price"])) >= 100 else 0,
         ))
         # Rank light records first. Build explanations/offers only for this page.
+        selected = {**selected, "legacy_selection_ids": aliases}
         cards.append({"id": selection_key(selected), "qualification": selected["qualification"],
             "conservative_ev": finite((selected.get("forecast") or {}).get("ev_after_haircut")),
             "kickoff": selected["kickoff_utc"], "_row": selected,

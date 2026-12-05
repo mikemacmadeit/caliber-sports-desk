@@ -29,6 +29,7 @@ def test_spread_shortlist_ranks_the_larger_edge():
             away_team_id="a2",
             ats_cover_margin=3.2,
             ats_pick_label="Big +7",
+            pick_probability=0.58,
         ),
         _spread(
             game_id="flat",
@@ -41,6 +42,15 @@ def test_spread_shortlist_ranks_the_larger_edge():
     picked = spread_shortlist(rows, date="2026-11-14")
     assert [row["game_id"] for row in picked] == ["big", "small"]
     assert picked[0]["edge_points"] == 3.2
+    assert picked[0]["pick_probability"] == 0.58
+
+
+def test_spread_chance_uses_the_cover_not_the_moneyline():
+    picked = spread_shortlist(
+        [_spread(ats_probability=0.57, pick_probability=0.62, ats_side="away", p_away_cover=0.61)],
+        date="2026-11-14",
+    )
+    assert picked[0]["pick_probability"] == 0.57
 
 
 def test_a_cover_is_not_graded_as_a_straight_up_loss():
@@ -154,6 +164,31 @@ def test_the_card_keeps_one_prop_per_game():
     assert {(card["game_id"], card["player_name"]) for card in cards} == {("g1", "Best"), ("g2", "Other")}
     assert cards[0]["forecast"] == {"p_estimate": 0.64}
     assert "offers" not in cards[0]
+
+
+def test_a_prop_card_carries_the_football_fact_and_a_spread_carries_its_margin():
+    card = desk_price_cards([
+        {
+            "game_id": "g1",
+            "player_id": "p",
+            "market_id": "receiving_yards",
+            "player_name": "P",
+            "model_lean": True,
+            "book_price": -110,
+            "side": "over",
+            "line": 48.5,
+            "projection": 58.3,
+            "projection_games": 6,
+            "projection_unit": "receiving yards",
+            "projection_source": "recent",
+            "player_average": 55.9,
+            "forecast": {"p_estimate": 0.64, "availability_status": "active"},
+        }
+    ])[0]
+    assert (card["projection"], card["projection_games"], card["projection_unit"]) == (58.3, 6, "receiving yards")
+    assert card["player_average"] == 55.9
+    spread = spread_shortlist([_spread(predicted_margin=4.8)], date="2026-11-14")[0]
+    assert spread["predicted_margin"] == 4.8
 
 
 def test_prop_desk_picks_are_counting_markets_not_touchdowns():

@@ -56,7 +56,7 @@ export function PropBoard({ league, date, market }: { league: string; date: stri
     return (
       <LockedCall
         title="The price board is locked"
-        detail="Every line opens at kickoff. Subscribers see the board now — $19.99 a month."
+        detail="Every line opens at kickoff. Subscribers see the board now."
       />
     );
   }
@@ -73,7 +73,7 @@ export function PropBoard({ league, date, market }: { league: string; date: stri
       {locked ? (
         <LockedCall
           title="Upcoming lines are locked"
-          detail="Finished games stay on the board. Subscribers see the lines that have not kicked off — $19.99 a month."
+          detail="Finished games stay on the board. Subscribers see the lines that have not kicked off."
         />
       ) : null}
       <DayTally rows={open} />

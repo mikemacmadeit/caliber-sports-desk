@@ -1,4 +1,7 @@
 """Trim internal feature matrices from customer cards without changing saved predictions."""
+from spe.publishing.bookmark_identity import bookmark_fields, unambiguous_aliases
+
+
 def _public_candidate(candidate):
     kept = {k: v for k, v in candidate.items() if k not in {"eligibility_inputs", "features", "scoring_paths", "research_rank", "football_case"}}
     research = candidate.get("research") or {}
@@ -17,8 +20,11 @@ def _public_candidate(candidate):
 def card_payload(payload):
     result = dict(payload)
     result["rows"] = []
+    aliases = unambiguous_aliases([{**row, "market_id": "anytime_td", "side": "yes", "line": None}
+                                  for row in payload.get("rows", [])])
     for original in payload.get("rows", []):
-        row = dict(original)
+        row = {**original, **bookmark_fields(original, touchdown=True)}
+        row["legacy_selection_ids"] = aliases.get(row.get("selection_id"), [])
         analysis = original.get("desk_analysis") or {}
         row["desk_analysis"] = {k: analysis[k] for k in (
             "scouting_report", "reasons", "risks", "sources", "evidence_timing",

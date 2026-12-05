@@ -50,7 +50,7 @@ export function BestBetsPanel({ league, date }: { league: string; date: string }
     return (
       <LockedCall
         title="This card is locked"
-        detail="The day's spreads and props open at kickoff. Subscribers see them now — $19.99 a month."
+        detail="The day's spreads and props open at kickoff. Subscribers see them now."
       />
     );
   }
@@ -62,10 +62,10 @@ export function BestBetsPanel({ league, date }: { league: string; date: string }
       {card.locked ? (
         <LockedCall
           title="The rest of this card is locked"
-          detail="Finished results stay up. Subscribers see the calls that have not kicked off — $19.99 a month."
+          detail="Finished results stay up. Subscribers see the calls that have not kicked off."
         />
       ) : null}
-      <QualifiedBoard spreads={spreads} prices={prices} />
+      <QualifiedBoard spreads={spreads} prices={prices} date={date} />
     </div>
   );
 }

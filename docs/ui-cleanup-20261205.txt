@@ -1,0 +1,42 @@
+Caliber UI cleanup — December 5, 2026
+
+STATUS
+Applied locally to C:\dev\Sports bet, branch codex/production-readiness, starting at commit 52e0752. Nothing deployed or committed. Existing local changes, including team logos and HomeBoard work, were preserved. The implementation was prepared in an isolated worktree, then copied with baseline hash checks and backups.
+
+CHANGES
+- Compact mobile navigation, consistent page names, accessible menu controls, preserved date/league filters, and working Saved navigation.
+- Consistent typography, spacing, buttons, touch targets, loading states, empty states, and error recovery.
+- Shorter pick cards with clear estimated probabilities and saved prices; detailed evidence remains available on demand.
+- Schedule opens with games. Player Props separates recommended picks from browsing all lines.
+- TD main and alternate results are distinguished. Win/loss styling remains visible. Hypothetical returns are separate from the recommendation record, with missing or invalid prices excluded.
+- Results shows selections immediately, includes moneylines and unknown markets, wraps full pick names, and clearly labels outcomes. Calendar navigation now works reliably after changing the date.
+- Account and password recovery have clearer next steps, accessible messages, and focused layouts. Guest accounts do not show deletion controls.
+- Help, game detail, model health, and scenario views have clearer hierarchy and labels. Missing data is identified instead of presented as a zero result.
+
+MEASURED LAYOUT CHANGES
+At a 390px viewport, the sticky header decreased from 225px to 109px. In the TD review fixture, the first pick moved from about 1,274px to 683px down the page. Schedule fixture height decreased from 6,346px to 2,770px by putting games first and removing duplicated material.
+
+VALIDATION
+- Original project: npm run web:typecheck passed.
+- Original project: npm run test:web passed all 31 frontend test entries.
+- Isolated worktree: production browser build passed; 35 routes generated.
+- Final production-build Playwright run: all 20 desktop/mobile cases passed, including signup, verification, fake billing, logout, password reset, failed/stalled requests, navigation, Results calendar, Props tabs, and TD evidence/record separation.
+- Rendered 20 routes at desktop and mobile sizes: no page errors or document overflow, and one primary heading per page.
+- Additional critical layouts checked at 320, 768, 1024, and 1920px. Keyboard navigation and 200% text zoom were checked.
+- Browser and visual checks used disposable test services and illustrative fixtures. No real purchases or accounts were created.
+
+LIMITS AND REMAINING USER ITEMS
+The build reported that ESLint is not installed, so lint validation was unavailable. Compilation, type checking, and the scoped test suites above passed.
+At the UI-cleanup baseline, the separate legacy apps/web/tests/atdDesk.test.cjs suite had four selector expectation failures. The subsequent December 5 readiness follow-up retired that unused browser picker and calls view, retained live server-selected card contracts, and included maintained apps/web/tests suites in test:web. See infra/deploy/OPERATIONS_CHECKS.md for current evidence and remaining external checks.
+Terms and Privacy still contain draft notices and require final approved content. This UI task does not establish production deployment status, prediction accuracy, or correctness of all historical ledger aggregation.
+
+EVIDENCE AND RECOVERY
+Review directory: C:\Users\micha\Documents\Codex\caliber-design-review-20261205
+- applied-ui-files.json: 64 applied frontend files and hashes.
+- pre-apply-backup: original files before application.
+- after-metrics.json, after-layout-checks.json, final-changed-metrics.json: rendered layout measurements.
+- after-screenshots: desktop and mobile screenshots.
+Implementation worktree: C:\Users\micha\Documents\Codex\caliber-ui-cleanup
+- artifacts\browser-validation-final.log: final 20-test passing browser run.
+
+Applied scope: 64 frontend source files, 9 test/package files, and this report. Model code, saved selections, sportsbook prices, and backend grading inputs were not changed by this UI cleanup.

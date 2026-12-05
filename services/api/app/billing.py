@@ -1,4 +1,4 @@
-"""Stripe Checkout for the $19.99 monthly desk. Cards never touch this server."""
+"""Stripe Checkout and membership pricing. Cards never touch this server."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from spe.accounts.auth import is_subscribed, user_by_stripe_customer
 from spe.config import settings
 from spe.db.models import AccountUser, BillingCursor, BillingEvent
 
-PRICE_CENTS = 1999
 PRODUCT_NAME = "Caliber"
 
 
@@ -66,6 +65,9 @@ def apply_subscription(user: AccountUser, sub: Any) -> None:
         user.stripe_customer_id = str(customer)
     end = _period_end(data)
     user.current_period_end = end
+    user.cancel_at_period_end = data.get("cancel_at_period_end")
+    cancel_at = data.get("cancel_at")
+    user.cancel_at = datetime.fromtimestamp(int(cancel_at), UTC) if cancel_at else None
 
 
 def apply_stripe_event(session: Session, event: dict[str, Any]) -> None:
@@ -151,7 +153,9 @@ def _apply_subscription_event(session: Session, sub: dict[str, Any]) -> None:
 def _line_item() -> dict[str, Any]:
     if settings.stripe_price_id:
         return {"price": settings.stripe_price_id, "quantity": 1}
-    cents = int(settings.subscription_price_cents or PRICE_CENTS)
+    cents = int(settings.subscription_price_cents)
+    if cents < 0:
+        raise BillingError("Membership pricing is not configured correctly.", status=503)
     return {
         "quantity": 1,
         "price_data": {
@@ -161,6 +165,32 @@ def _line_item() -> dict[str, Any]:
             "product_data": {"name": PRODUCT_NAME},
         },
     }
+
+
+def membership_price() -> dict[str, Any]:
+    """Read the same price used by Checkout; never substitute a different advertised price."""
+    item = _line_item()
+    if "price" in item:
+        try:
+            price = _as_dict(_stripe().Price.retrieve(item["price"]))
+        except Exception as exc:
+            raise BillingError("Current membership pricing is temporarily unavailable.", status=503) from exc
+        if price.get("active") is not True or price.get("billing_scheme", "per_unit") != "per_unit":
+            raise BillingError("Review current membership pricing at checkout.", status=503)
+    else:
+        price = item["price_data"]
+    recurring = price.get("recurring") or {}
+    amount, currency = price.get("unit_amount"), price.get("currency")
+    interval = recurring.get("interval")
+    count = recurring.get("interval_count", 1)
+    if (not isinstance(amount, int) or amount < 0 or not isinstance(currency, str)
+            or len(currency) != 3 or interval not in {"day", "week", "month", "year"}
+            or not isinstance(count, int) or count < 1
+            or recurring.get("usage_type", "licensed") != "licensed"
+            or price.get("transform_quantity")):
+        raise BillingError("Review current membership pricing at checkout.", status=503)
+    return {"unit_amount": amount, "currency": currency.lower(), "interval": interval,
+            "interval_count": count}
 
 
 def _web_origin() -> str:
@@ -230,6 +260,8 @@ def confirm_checkout(session: Session, user: AccountUser, checkout_session_id: s
     owner = checkout.get("client_reference_id") or (checkout.get("metadata") or {}).get("user_id")
     if owner != user.user_id:
         raise BillingError("That checkout belongs to a different account.", status=403)
+    if checkout.get("status") != "complete":
+        raise BillingError("Checkout is not complete yet. Return to billing or try confirmation again.", status=409)
     _apply_checkout(session, checkout)
     session.flush()
     return user

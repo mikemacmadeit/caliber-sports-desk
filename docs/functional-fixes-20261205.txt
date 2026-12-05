@@ -1,0 +1,87 @@
+Caliber functional fixes — December 5, 2026
+
+SCOPE
+Local implementation for the remaining Results, saved-pick, loading, membership
+and release-check defects. Prepared against the actual uncommitted source in
+C:\dev\Sports bet, branch codex/production-readiness, base 52e0752e1e32f88022247c1b3ab8eda37534bb15.
+No commit, deployment, live payment, email, provider purchase or record rewrite.
+
+RESULTS AND ORIGINAL PRICES
+- Results is titled Caliber Results; navigation describes Our record.
+- Track-record day, calendar and year use the API record directly. The public
+  annual summary no longer supplements totals from later boards or double-counts
+  moneylines. Corrected records are fetched without the old process-wide cache.
+- The prop proxy no longer grades box scores. This removes display-time wins for
+  QB passing touchdowns and losses manufactured from absent players/missing stats.
+- ATS and game detail no longer change selected sides or replace saved odds with
+  ESPN quotes. Duplicate display rows cannot mix a half-point line from another
+  source into the selected row's price and result. Historical game details request
+  the actual kickoff date.
+- A saved legacy quote can fill a missing quote only on a matching selection.
+  The API's current outcome wins over an older saved card, including pending and
+  void corrections. Moneyline records have their own annual breakdown.
+- Ledger merging uses exact IDs and known league-scoped team aliases; different
+  games, players, lines and ambiguous identities remain distinct.
+- Old display-grading helpers remain dormant to preserve concurrent local edits.
+  All active page/component imports were removed; a regression forbids restoring
+  those imports. No historical data files were replaced or regenerated.
+
+SAVED PICKS AND DATA FAILURES
+- Home and Research use shared bookmark identities and one synchronized store.
+  Legacy IDs are recognized only when unambiguous; removals use the stored ID.
+  Saving elsewhere cannot replace the original saved sportsbook or odds.
+- Missing/invalid odds cannot manufacture hypothetical returns. Both Anytime TD
+  label variants can match the API's recorded result. Historical bookmarks load
+  their own date's results with bounded requests.
+- TD and other market requests load independently. Failures show unavailable and
+  retry states; successful empty slates have different wording. Stale requests
+  cannot replace a newly selected day. Failed saved-pick sync retains the last
+  successful list and reports the failure. Account data clears between visits.
+- Retired the unused browser TD picker that could promote a filtered alternative.
+
+MEMBERSHIP
+- Failed checkout confirmation retains its reference and offers retry without
+  initiating another checkout. An expired login preserves that reference too.
+- Advertised pricing comes from the same configuration as Checkout; fixed $19.99
+  advertisements were removed. Unavailable pricing is identified honestly.
+- Accounts distinguish cancellation scheduled, renewal, access expiration,
+  payment recovery and former-member resubscription.
+- Migration 20261205_05 adds two nullable cancellation fields. Existing records
+  remain unknown until Stripe supplies metadata. Production startup guards and
+  local SQLite compatibility are updated. Apply the migration before deployment.
+
+OPERATIONS AND VALIDATION
+- CI includes previously omitted frontend suites and retains runtime evidence.
+- Readiness checks verify healthy JSON and response-time limits, not HTTP 200 alone.
+- Retained-backup checks verify checksum and age. SQLite recovery connections now
+  close explicitly. See infra/deploy/OPERATIONS_CHECKS.md for commands and limits.
+- Full Python run: 1,021 passed, 17 skipped. Sixteen skips require TEST_POSTGRES_URL;
+  one requires POSIX process-group behavior. Existing deprecation/numeric warnings
+  remain. Additional final ledger identity regressions were run after that suite.
+- Production Next build and TypeScript passed. The build still reports that
+  ESLint is not installed; this is not presented as lint verification.
+- Production-build Playwright: 36 passed across desktop and mobile, including
+  checkout confirmation/re-login/recovery, configured pricing, shared/legacy
+  bookmarks, original odds, failures/retries and existing account/TD/layout flows.
+  Payment/email providers are simulated; these are not live-provider tests.
+- Disposable API plus four worker processes: 120 requests at concurrency eight,
+  zero failures, p95 366 ms. Verified failure/readiness recovery, preserved original
+  selection, settlement and restoration of 71 tables/290 rows. Synthetic SQLite
+  data; provider/model execution and actual hosted capacity remain unverified.
+
+APPLY AND RECOVERY
+Task evidence, baseline hashes, change manifest and pre-apply file backups:
+C:\Users\micha\Documents\Codex\caliber-functional-fixes-20261205
+Production-build browser report:
+C:\Users\micha\Documents\Codex\caliber-ui-cleanup\playwright-report\index.html
+The guarded sync refuses unrelated concurrent changes and does not copy generated
+build files, caches, databases, credentials or saved pick data.
+
+REMAINING LAUNCH WORK
+Owner-approved policies/support details and real billing/email configuration still
+need their separate release steps. Hosted alert delivery, retained hosted backups,
+PostgreSQL at actual host limits, full game-day provider/worker cycles and deployed
+version parity require staging/hosted verification. These are not claimed complete
+by local tests. Production migration and deployment have not run.
+The model still needs prospective, pre-kickoff evidence. Software reliability
+fixes do not demonstrate higher winner rates or justify replacing past losses.

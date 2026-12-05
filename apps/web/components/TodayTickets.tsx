@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { LockedCall } from "@/components/LockedCall";
 import { ParlayBoard } from "@/components/ParlayBoard";
 import type { ParlayCard } from "@/lib/api";
@@ -58,15 +59,13 @@ export function TodayTickets({
     return (
       <LockedCall
         title="The tickets are locked"
-        detail="Finished tickets stay on the card. These have not kicked off yet. Subscribers see them now — $19.99 a month."
+        detail="Finished tickets stay on the card. These have not kicked off yet. Subscribers see them now."
       />
     );
   }
   if (card.tickets.length === 0) {
     return (
-      <p className="text-sm text-mute">
-        Nothing cleared for this day. A ticket needs a priced side plus a scorer or a prop, or two legs from different games.
-      </p>
+      <div className="plate p-5 text-sm"><p>No research parlay is available for this date.</p><p className="mt-2 text-mute">The available selections did not meet the ticket requirements.</p><Link href="/ats" className="inline-flex min-h-11 items-center text-gold">Browse single-game picks →</Link></div>
     );
   }
   return (
@@ -74,10 +73,10 @@ export function TodayTickets({
       {card.locked ? (
         <LockedCall
           title="The rest of the tickets are locked"
-          detail="Finished tickets stay up. Subscribers see the ones that have not kicked off — $19.99 a month."
+          detail="Finished tickets stay up. Subscribers see the ones that have not kicked off."
         />
       ) : null}
-      <ParlayBoard tickets={card.tickets} />
+      <ParlayBoard tickets={card.tickets} date={date} />
     </div>
   );
 }

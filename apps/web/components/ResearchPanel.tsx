@@ -13,7 +13,7 @@ export function ResearchPanel({ research }: { research: ResearchDetail | null | 
       <section className="plate p-5">
         <h2 className="kicker mb-3">Research brief</h2>
         <p className="text-sm leading-relaxed text-mute">
-          No cached read yet. The worker writes one before kickoff. Research never changes the official
+          No cached research brief is available for this game. Research does not change the saved
           probability.
         </p>
       </section>
@@ -29,9 +29,9 @@ export function ResearchPanel({ research }: { research: ResearchDetail | null | 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="kicker">Research brief</p>
-          <h2 className="mt-2 font-display text-4xl uppercase leading-none tracking-wide">What the desk sees</h2>
+          <h2 className="mt-2 font-display text-3xl uppercase leading-none tracking-wide">What the desk sees</h2>
         </div>
-        <p className="max-w-sm text-right font-mono text-[10px] uppercase tracking-[0.16em] text-mute">
+        <p className="max-w-sm text-right font-mono text-xs uppercase tracking-[0.16em] text-mute">
           {research.model} · {research.prompt_version}
           <br />
           Official number unchanged · play off
@@ -55,6 +55,7 @@ export function ResearchPanel({ research }: { research: ResearchDetail | null | 
         <p className="max-w-3xl text-sm leading-relaxed text-paper">{research.headline}</p>
       ) : null}
 
+      <details className="plate p-5"><summary className="min-h-11 cursor-pointer text-sm font-medium">Sources and research details</summary><div className="mt-4 space-y-4">
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="plate p-5">
           <h3 className="kicker mb-1">Sourced findings</h3>
@@ -66,7 +67,7 @@ export function ResearchPanel({ research }: { research: ResearchDetail | null | 
               {research.findings.map((finding) => (
                 <li key={finding.statement} className="border-l-2 border-gold/40 pl-3">
                   <div className="text-sm leading-relaxed text-paper">{finding.statement}</div>
-                  <div className="mt-1.5 flex flex-wrap gap-2 font-mono text-[10px] uppercase tracking-wider text-mute">
+                  <div className="mt-1.5 flex flex-wrap gap-2 font-mono text-xs uppercase tracking-wider text-mute">
                     <span>{claimLabel(finding.claim_type)}</span>
                     <span>{topicLabel(finding.topic)}</span>
                     <span>{Math.round(finding.confidence * 100)}% confidence</span>
@@ -92,7 +93,7 @@ export function ResearchPanel({ research }: { research: ResearchDetail | null | 
               {research.signals.map((signal) => (
                 <li key={`${signal.player_id}-${signal.metric}-${signal.statement}`}>
                   <div className="text-sm leading-relaxed text-paper">{signal.statement}</div>
-                  <div className="mt-1.5 flex flex-wrap gap-2 font-mono text-[10px] uppercase tracking-wider text-mute">
+                  <div className="mt-1.5 flex flex-wrap gap-2 font-mono text-xs uppercase tracking-wider text-mute">
                     <span>{(signal.metric || "signal").replaceAll("_", " ")}</span>
                     <span>{validationLabel(signal.validation_status)}</span>
                     <span>{scenarioLabel(signal.scenario_status)}</span>
@@ -116,7 +117,7 @@ export function ResearchPanel({ research }: { research: ResearchDetail | null | 
             {opportunities.map((row) => (
               <li key={`${row.player_id}-${row.market_id}-${row.explanation.slice(0, 24)}`}>
                 <div className="text-sm leading-relaxed font-medium text-paper">{row.explanation}</div>
-                <div className="mt-1.5 flex flex-wrap gap-2 font-mono text-[10px] uppercase tracking-wider text-mute">
+                <div className="mt-1.5 flex flex-wrap gap-2 font-mono text-xs uppercase tracking-wider text-mute">
                   <span>{row.market_id.replaceAll("_", " ")}</span>
                   <span>{claimLabel(row.claim_type)}</span>
                   <span>Evidence {Math.round(row.evidence_confidence * 100)}%</span>
@@ -156,7 +157,7 @@ export function ResearchPanel({ research }: { research: ResearchDetail | null | 
               <li key={`${row.forecast_id}-${row.origin}`}>
                 <div className="font-medium">{row.origin.replaceAll("_", " ")}</div>
                 <div className="text-xs text-paper/80">{row.suggested_experiment}</div>
-                <div className="font-mono text-[10px] uppercase tracking-wider text-mute">
+                <div className="font-mono text-xs uppercase tracking-wider text-mute">
                   Applied {row.applied ? "yes" : "no"}
                 </div>
               </li>
@@ -164,6 +165,7 @@ export function ResearchPanel({ research }: { research: ResearchDetail | null | 
           </ul>
         </div>
       ) : null}
+      </div></details>
     </section>
   );
 }
@@ -172,8 +174,8 @@ function FactList({ title, items }: { title: string; items: string[] }) {
   if (!items?.length) return null;
   return (
     <div>
-      <h4 className="font-mono text-[10px] uppercase tracking-[0.18em] text-gold">{title}</h4>
-      <ul className="mt-2 space-y-2 text-xs leading-relaxed text-paper/75">
+      <h4 className="font-mono text-xs uppercase tracking-[0.18em] text-gold">{title}</h4>
+      <ul className="mt-2 space-y-2 text-sm leading-relaxed text-paper/75">
         {items.map((item) => (
           <li key={item}>• {item}</li>
         ))}

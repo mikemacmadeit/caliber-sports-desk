@@ -34,11 +34,12 @@ export function DayStrip({
   }, [selected, days.join("|")]);
 
   return (
-    <nav aria-label="Days" className="min-w-0">
-      <div ref={scroller} className="flex gap-2 overflow-x-auto pb-1">
+    <nav aria-label={`Choose date. Selected ${dayParts(selected).monthDay}`} className="min-w-0">
+      <div ref={scroller} className="relative -m-1 flex gap-2 overflow-x-auto p-1">
         {days.map((iso) => {
-          const { weekday, day } = dayParts(iso);
+          const { weekday, monthDay } = dayParts(iso);
           const active = iso === selected;
+          const fullDate = new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
           const href = withQuery(basePath, {
             league,
             date: iso === today && !explicitDates ? undefined : iso,
@@ -50,20 +51,13 @@ export function DayStrip({
               href={href}
               data-day={iso}
               aria-current={active ? "date" : undefined}
-              className={`min-w-[4.75rem] shrink-0 border px-3 py-2 ${
-                active ? "border-gold bg-gold text-ink-950" : "border-white/10 bg-ink-950 text-paper hover:border-white/30"
-              }`}
+              aria-label={`${fullDate}${iso === today ? ", today" : ""}${has.has(iso) ? ", games available" : ""}`}
+              className={`flex min-h-14 min-w-[4.75rem] shrink-0 flex-col justify-center overflow-hidden rounded-md border px-2.5 py-1.5 ${active ? "border-gold bg-gold text-ink-950" : "border-white/10 bg-ink-950 text-paper hover:border-white/30"}`}
             >
-              <span className={`block font-mono text-[10px] uppercase tracking-[0.16em] ${active ? "text-ink-950/70" : "text-mute"}`}>
-                {iso === today ? "Today" : weekday}
-              </span>
-              <span className="mt-1 flex items-center justify-between gap-3 font-display text-3xl uppercase leading-none">
-                {day}
-                {has.has(iso) ? (
-                  <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-ink-950" : "bg-gold"}`} />
-                ) : (
-                  <span className="h-1.5 w-1.5" />
-                )}
+              <span className={`block truncate text-xs ${active ? "text-ink-950/75" : "text-mute"}`}>{iso === today ? "Today" : weekday}</span>
+              <span className="mt-0.5 flex items-center justify-between gap-1.5 text-sm font-semibold leading-snug">
+                <span className="truncate">{monthDay}</span>
+                <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${has.has(iso) ? active ? "bg-ink-950" : "bg-gold" : ""}`} />
               </span>
             </Link>
           );
@@ -87,14 +81,14 @@ export function EmptyDay({
   const { weekday, monthDay } = dayParts(selected);
   const when = selected === today ? "today" : `${weekday}, ${monthDay}`;
   return (
-    <div className="plate px-6 py-8">
-      <p className="font-display text-4xl uppercase leading-none">No games {when}</p>
+    <div className="plate px-5 py-6">
+      <p className="font-display text-3xl uppercase leading-none">No games {when}</p>
       {next && href ? (
-        <Link href={href} className="mt-4 inline-block font-display text-2xl uppercase tracking-wide text-gold">
+        <Link href={href} className="mt-3 inline-flex min-h-11 items-center text-sm font-medium text-gold">
           Next games · {dayParts(next).weekday} {dayParts(next).monthDay} →
         </Link>
       ) : (
-        <p className="mt-3 text-sm text-mute">Nothing else is on the slate.</p>
+        <p className="mt-3 text-sm text-mute">No other scheduled games are available yet. Choose another date above.</p>
       )}
     </div>
   );

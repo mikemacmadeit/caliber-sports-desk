@@ -26,10 +26,14 @@ export function ModelGaps({
   props: PropRow[];
   limit?: number;
 }) {
+  const comparable = props.filter((row) => row.book_price != null && row.forecast?.p_estimate != null);
+  if (!gaps.length && !comparable.length) {
+    return <p className="text-sm leading-relaxed text-mute">No comparable model estimates and prices are available for this game. Check again when both are recorded.</p>;
+  }
   if (!gaps.length) {
     return (
       <p className="text-sm leading-relaxed text-mute">
-        Model and market are within 5 points on every priced outcome for this game.
+        No model-market gaps of at least 5 percentage points were returned for the available priced outcomes. Prices without a comparable no-vig estimate cannot establish agreement.
       </p>
     );
   }
@@ -60,7 +64,7 @@ export function ModelGaps({
         Biggest gaps between our probability and the no-vig market price. Gold means the model is higher;
         heat means the market is higher.
       </p>
-      <div className="flex flex-wrap gap-3 font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+      <div className="flex flex-wrap gap-3 font-mono text-xs uppercase tracking-[0.18em] text-mute">
         <span>
           Showing {rows.length} of {gaps.length} gaps ≥5 pts
         </span>
@@ -72,7 +76,7 @@ export function ModelGaps({
           <li key={row.outcome_id} className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto] sm:items-center">
             <div className="min-w-0">
               <div className="truncate font-medium text-paper">{row.player_name}</div>
-              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">
+              <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">
                 {marketLabel(row.market_id)}
                 {row.side ? ` · ${row.side}` : ""}
                 {row.line != null ? ` ${row.line}` : ""}
@@ -89,7 +93,7 @@ export function ModelGaps({
                 {row.delta >= 0 ? "+" : ""}
                 {pct(row.delta)}
               </div>
-              <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">gap</div>
+              <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">gap</div>
             </div>
           </li>
         ))}
@@ -103,7 +107,7 @@ function GapBar({ model, market }: { model: number; market: number }) {
   const marketPct = Math.max(0, Math.min(100, market * 100));
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-wider">
+      <div className="flex items-center justify-between font-mono text-xs uppercase tracking-wider">
         <span className="text-gold">Model {pct(model)}</span>
         <span className="text-mute">Market {pct(market)}</span>
       </div>

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { GradedScore } from "@/components/GradedScore";
 import { LockedCall } from "@/components/LockedCall";
 import type { PropPick, PropPickCard } from "@/lib/api";
-import { marketLabel } from "@/lib/format";
+import { kickoffParts, marketLabel, pct } from "@/lib/format";
 import { withoutTrivialLines } from "@/lib/sameGame";
 import { gradedStake } from "@/lib/stake";
 
@@ -59,7 +59,7 @@ export function TodayPropPicks({ league, date, gameId, market, initialCard = nul
     return (
       <LockedCall
         title="Published calls are locked"
-        detail="They open when the games kick off. Subscribers see them now — $19.99 a month."
+        detail="They open when the games kick off. Subscribers see them now."
       />
     );
   }
@@ -72,12 +72,13 @@ export function TodayPropPicks({ league, date, gameId, market, initialCard = nul
     {upcomingLocked ? (
       <LockedCall
         title="Upcoming calls are locked"
-        detail="Graded calls stay on this page. Subscribers see the ones that have not kicked off — $19.99 a month."
+        detail="Graded calls stay on this page. Subscribers see the ones that have not kicked off."
       />
     ) : null}
-    <GradedScore {...gradedStake(picks.map((pick) => ({ result: pick.result, price: pick.book_price, units: pick.units })))} />
-    <p className="text-sm text-mute">Today · {tally(picks)}</p>
+    <h2 className="font-display text-3xl uppercase leading-none">Published prop selections</h2>
+    <p className="text-sm text-mute">{date} · {tally(picks)}</p>
     <div className="grid gap-3 md:grid-cols-2">{picks.map(p => <PropResultCard key={p.pick_id || `${p.game_id}-${p.market_id}-${p.player_name}`} pick={p} />)}</div>
+    <details className="rounded-xl border border-white/15 p-3"><summary className="cursor-pointer text-sm text-mute">Daily return at saved prices · one unit risked per pick</summary><div className="mt-3"><GradedScore {...gradedStake(picks.map((pick) => ({ result: pick.result, price: pick.book_price, units: pick.units })))} /></div></details>
   </div>;
 }
 
@@ -96,17 +97,19 @@ function tally(picks: PropPick[]) {
 function PropResultCard({ pick }: { pick: PropPick }) {
   const won = pick.result === "win";
   const lost = pick.result === "loss";
-  const label = won ? "Correct" : lost ? "Wrong" : pick.result === "push" ? "Push" : pick.result === "void" ? "Void" : "Result pending";
+  const label = won ? "Win" : lost ? "Loss" : pick.result === "push" ? "Push" : pick.result === "void" ? "Void" : "Pending";
   const actual = pick.actual == null ? "" : ` · Actual ${formatActual(pick.actual)}`;
   return (
-    <Link href={`/games/${pick.game_id}`} className={`relative block rounded-xl border px-4 py-4 ${won ? "border-green-500 bg-green-950/50" : lost ? "border-red-500 bg-red-950/50" : "plate"}`}>
+    <Link href={`/games/${pick.game_id}`} className={`pick-card relative block rounded-xl border px-4 py-4 ${won ? "border-green-500 bg-green-950/50" : lost ? "border-red-500 bg-red-950/50" : "plate"}`}>
       {won || lost ? <span aria-label={won ? "Win" : "Loss"} className={`absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-xl font-bold ${won ? "bg-green-500 text-black" : "bg-red-500 text-white"}`}>{won ? "✓" : "✕"}</span> : null}
-      <p className={`font-mono text-[10px] uppercase tracking-[0.16em] text-mute ${won || lost ? "pr-9" : ""}`}>
-        {marketLabel(pick.market_id)}
+      <p className={`font-mono text-xs uppercase tracking-wide text-mute ${won || lost ? "pr-9" : ""}`}>
+        {marketLabel(pick.market_id)}{pick.kickoff_utc ? ` · ${kickoffParts(pick.kickoff_utc).day}, ${kickoffParts(pick.kickoff_utc).time}` : ""}
         {pick.away_abbr && pick.home_abbr ? ` · ${pick.away_abbr} at ${pick.home_abbr}` : ""}
       </p>
+      <p className="mt-2 text-sm text-gold">{pick.research_only ? "Research only" : "Published selection"}</p>
       <p className="mt-2 text-paper">{pick.sentence}</p>
-      <p className="mt-3 text-sm text-gold">{pick.bookmaker} · {odds(pick.book_price)}</p>
+      <p className="mt-3 text-sm text-paper">Saved odds {odds(pick.book_price)} · Estimated chance {pct(pick.p, 0)}</p>
+      <p className="mt-1 text-xs text-mute">{pick.bookmaker || "Sportsbook unavailable"}{pick.stale ? " · Recheck current odds" : ""}</p>
       <p className={`mt-2 text-sm font-semibold ${won ? "text-green-300" : lost ? "text-red-300" : "text-mute"}`}>{label}{actual}</p>
     </Link>
   );

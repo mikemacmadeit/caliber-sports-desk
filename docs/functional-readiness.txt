@@ -1,3 +1,9 @@
+CURRENT HANDOFF (December 5, 2026)
+Use infra/deploy/RELEASE_READINESS.md and OPERATIONS_CHECKS.md. The current schema
+head is 20261205_05. The earlier browser-tool blocker below is historical: the
+December 5 isolated production-build Playwright suite passed 20 desktop/mobile
+cases (docs/ui-cleanup-20261205.txt). Real hosting/provider checks remain separate.
+
 Caliber functional readiness fixes — local implementation, 2026-11-16
 
 Status
@@ -88,22 +94,22 @@ build, current Render JSON-schema validation, HTTP lifecycle checks, and failure
 
 Release steps still required
 1. Review the dirty changes and stage the same revision across API, web and all
-   four worker lanes. Apply Alembic through 20261116_03 before starting this code.
+   four worker lanes. Apply the current Alembic head, 20261205_05, before starting this code.
    Do not sync the root template onto differently named existing resources.
 2. Complete previously identified owner tasks: real mail/billing/domain/secrets,
    appropriate data-use permissions and public-facing legal copy. No live actions
    were performed here. Configure the chosen monitoring destination to check
    /ready and alert on non-200 responses; no messages were sent to anyone.
-3. Browser/mobile customer journeys, accessibility, measured page speed and real
-   Core Web Vitals still require IronBee. The project's rule says: "For any
-   browser-related work you MUST use only the IronBee DevTools browser tools."
-   No IronBee tools were available. Previous local Next startup attempts were
-   rejected by automatic approval review with "blocked by policy". Build and
-   contract tests are not presented as browser verification.
-   Rule: C:/dev/Sports bet/.cursor/rules/ironbee-devtools-use.mdc
-   Exercise login/verification/reset/subscription/logout, date/league navigation,
-   main+alternate cards, expanded analysis, phone layouts, watchlist sync and
-   failure/retry states. Use test billing/mail, then controlled live configuration.
+3. Run the checked-in Playwright suite against its isolated production build:
+     npm run test:browser:build
+     npm run test:browser
+   The December 5 UI baseline passed all 20 desktop/mobile cases with disposable
+   data and simulated billing/mail. It covered account journeys, failed/stalled
+   requests, preserved date/league navigation, Results calendar, Props tabs and
+   TD evidence/record separation. See docs/ui-cleanup-20261205.txt. The combined
+   follow-up candidate requires its own final rerun; baseline counts do not prove
+   new changes pass. Actual provider delivery and field Core Web Vitals remain
+   separate checks. No unavailable browser-tool blocker is carried forward.
 4. Run a monitored staging game-day cycle: full NFL/FBS slates, fresh odds and
    inactives, job cancellation/restart, provider timeouts, kickoff freezes, live
    provisional results, final corrections and missing participation. The local

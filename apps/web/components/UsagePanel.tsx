@@ -10,7 +10,7 @@ export function UsagePanel({ features, props }: { features: Feature[]; props: Pr
     {
       id: string;
       name: string;
-      sample: number;
+      sample: number | null;
       missingness: number;
       targets: number | null;
       rushShare: number | null;
@@ -29,7 +29,7 @@ export function UsagePanel({ features, props }: { features: Feature[]; props: Pr
     const next = {
       id: f.player_id,
       name,
-      sample: Number(f.blob.sample_size ?? 0),
+      sample: num(f.blob.sample_size),
       missingness: f.missingness,
       targets: num(usage.targets_per_game),
       rushShare: num(usage.team_td_share),
@@ -38,8 +38,8 @@ export function UsagePanel({ features, props }: { features: Feature[]; props: Pr
       rushYpg: num(efficiency.rush_yards_per_game),
     };
     const prev = bestByPlayer.get(f.player_id);
-    const nextScore = (next.targets ?? 0) + (next.rushYpg ?? 0) + next.sample;
-    const prevScore = prev ? (prev.targets ?? 0) + (prev.rushYpg ?? 0) + prev.sample : -1;
+    const nextScore = (next.targets ?? 0) + (next.rushYpg ?? 0) + (next.sample ?? 0);
+    const prevScore = prev ? (prev.targets ?? 0) + (prev.rushYpg ?? 0) + (prev.sample ?? 0) : -1;
     if (!prev || nextScore >= prevScore) bestByPlayer.set(f.player_id, next);
   }
 
@@ -63,9 +63,12 @@ export function UsagePanel({ features, props }: { features: Feature[]; props: Pr
       <p className="text-sm leading-relaxed text-paper/75">
         Recent workload that fed the pregame number. Missing fields stay blank — we do not invent usage.
       </p>
-      <div className="overflow-x-auto">
+      <details className="rounded border border-white/10">
+        <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium">Player usage details ({rows.length} players)</summary>
+        <p className="px-4 pb-3 text-xs text-mute">Scroll horizontally to view all columns. A dash means the value is unavailable.</p>
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Player usage details">
         <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+          <thead className="font-mono text-xs uppercase tracking-[0.18em] text-mute">
             <tr className="border-b border-white/10">
               <th className="px-3 py-2 font-medium">Player</th>
               <th className="px-3 py-2 font-medium">Sample</th>
@@ -81,7 +84,7 @@ export function UsagePanel({ features, props }: { features: Feature[]; props: Pr
             {rows.map((row, idx) => (
               <tr key={`${row.id}-${idx}`} className="border-b border-white/5 last:border-0">
                 <td className="px-3 py-2.5 font-medium">{row.name}</td>
-                <td className="px-3 py-2.5 font-mono text-mute">{row.sample || "—"}</td>
+                <td className="px-3 py-2.5 font-mono text-mute">{row.sample ?? "—"}</td>
                 <td className="px-3 py-2.5 font-mono">{fmt(row.targets, 1)}</td>
                 <td className="px-3 py-2.5 font-mono">{fmt(row.recYpg, 1)}</td>
                 <td className="px-3 py-2.5 font-mono">{fmt(row.rushYpg, 1)}</td>
@@ -96,12 +99,13 @@ export function UsagePanel({ features, props }: { features: Feature[]; props: Pr
             ))}
           </tbody>
         </table>
-      </div>
+        </div>
+      </details>
     </div>
   );
 }
 
-function num(v: number | null | undefined): number | null {
+function num(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 

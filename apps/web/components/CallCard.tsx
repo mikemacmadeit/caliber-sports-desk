@@ -1,10 +1,9 @@
 import Link from "next/link";
-import { MarginBar } from "@/components/MarginBar";
 import { LockedCall } from "@/components/LockedCall";
 import { TeamMark } from "@/components/TeamMark";
 import type { AtsRow } from "@/components/AtsBoard";
 import { pickTickets, type CallFacts, type PickTicket, type PickTickets } from "@/lib/calls";
-import { kickoffParts } from "@/lib/format";
+import { american, kickoffParts, pct } from "@/lib/format";
 import { presentTeam } from "@/lib/teams";
 
 export function CallCard({ row }: { row: AtsRow }) {
@@ -15,21 +14,23 @@ export function CallCard({ row }: { row: AtsRow }) {
     abbreviation: row.away_abbr || row.away_team,
     name: row.away_team,
     mark: row.away_mark,
+    league: row.league_id,
   });
   const home = presentTeam({
     abbreviation: row.home_abbr || row.home_team,
     name: row.home_team,
     mark: row.home_mark,
+    league: row.league_id,
   });
   const when = kickoffParts(row.kickoff_utc);
   const book = bookName(row.sportsbook);
 
   if (row.locked) {
     return (
-      <Link href={`/games/${row.game_id}`} className="plate group block overflow-hidden px-4 py-4 sm:px-5">
+      <Link href={`/games/${row.game_id}`} className="pick-card plate group block overflow-hidden px-4 py-4 sm:px-5">
         <span aria-hidden className="absolute bottom-0 left-0 top-0 w-1.5" style={{ background: away.primary }} />
         <span aria-hidden className="absolute bottom-0 right-0 top-0 w-1.5" style={{ background: home.primary }} />
-        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+        <p className="font-mono text-xs uppercase tracking-wide text-mute">
           <span className="text-gold">{row.league_id}</span>
           {` · ${when.time}`}
         </p>
@@ -42,12 +43,12 @@ export function CallCard({ row }: { row: AtsRow }) {
         <div className="mt-4 grid grid-cols-2 gap-2">
           <div className="relative bg-black/30 px-3 py-2.5">
             <span aria-hidden className="absolute bottom-0 left-0 top-0 w-1 bg-gold" />
-            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">Moneyline</p>
+            <p className="font-mono text-xs uppercase tracking-wide text-mute">Moneyline</p>
             <p className="mt-1.5 font-display text-2xl uppercase leading-none tracking-wide text-gold">Locked</p>
           </div>
           <div className="relative bg-black/30 px-3 py-2.5">
             <span aria-hidden className="absolute bottom-0 left-0 top-0 w-1 bg-signal" />
-            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">Spread</p>
+            <p className="font-mono text-xs uppercase tracking-wide text-mute">Spread</p>
             <p className="mt-1.5 font-display text-2xl uppercase leading-none tracking-wide text-gold">Locked</p>
           </div>
         </div>
@@ -57,10 +58,10 @@ export function CallCard({ row }: { row: AtsRow }) {
   }
 
   return (
-    <Link href={`/games/${row.game_id}`} className="plate group block overflow-hidden px-4 py-4 sm:px-5">
+    <Link href={`/games/${row.game_id}`} className="pick-card plate group block overflow-hidden px-4 py-4 sm:px-5">
       <span aria-hidden className="absolute bottom-0 left-0 top-0 w-1.5" style={{ background: away.primary }} />
       <span aria-hidden className="absolute bottom-0 right-0 top-0 w-1.5" style={{ background: home.primary }} />
-      <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+      <p className="font-mono text-xs uppercase tracking-wide text-mute">
         <span className={live ? "text-signal" : "text-gold"}>{row.league_id}</span>
         {settled ? " · Final" : live ? " · Live" : ` · ${when.time}`}
         {settled ? ` · ${when.day}` : ""}
@@ -82,17 +83,9 @@ export function CallCard({ row }: { row: AtsRow }) {
           marks={sideMarks(tickets, "home")}
         />
       </div>
-      <PickPairView tickets={tickets} />
-      {settled ? null : (
-        <MarginBar
-          margin={row.predicted_margin}
-          handicap={row.home_handicap}
-          awayColor={away.primary}
-          homeColor={home.primary}
-          awayName={row.away_team}
-          homeName={row.home_team}
-        />
-      )}
+      <PickPairView tickets={tickets} prices={{ moneyline: row.favored_side === "away" ? row.away_moneyline : row.favored_side === "home" ? row.home_moneyline : null, spread: row.ats_side === "away" ? row.away_spread_price : row.ats_side === "home" ? row.home_spread_price : row.price_american }} chance={row.pick_probability} />
+      <p className="mt-3 text-xs text-mute">{row.projection_withheld ? "Projection unavailable · review the game details." : "Model selections · estimates may change before kickoff."}</p>
+
     </Link>
   );
 }
@@ -102,30 +95,30 @@ export function PickPair({ row }: { row: CallFacts & { locked?: boolean } }) {
   return <PickPairView tickets={pickTickets(row)} />;
 }
 
-function PickPairView({ tickets }: { tickets: PickTickets }) {
+function PickPairView({ tickets, prices, chance }: { tickets: PickTickets; prices?: { moneyline?: number | null; spread?: number | null }; chance?: number | null }) {
   return (
     <div className="mt-4 space-y-2">
       <div className="grid grid-cols-2 gap-2">
-        <PickBox ticket={tickets.moneyline} accent="bg-gold" />
-        <PickBox ticket={tickets.spread} accent="bg-signal" />
+        <PickBox ticket={tickets.moneyline} accent="bg-gold" price={prices?.moneyline} showPrice={!!prices} chance={chance} />
+        <PickBox ticket={tickets.spread} accent="bg-signal" price={prices?.spread} showPrice={!!prices} />
       </div>
       {tickets.split ? (
-        <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-gold">
+        <p className="font-mono text-xs uppercase tracking-wide text-gold">
           Moneyline and spread are different teams
         </p>
       ) : null}
       {tickets.score ? (
-        <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-mute">{tickets.score}</p>
+        <p className="font-mono text-xs uppercase tracking-wide text-mute">{tickets.score}</p>
       ) : null}
     </div>
   );
 }
 
-function PickBox({ ticket, accent }: { ticket: PickTicket; accent: string }) {
+function PickBox({ ticket, accent, price, showPrice, chance }: { ticket: PickTicket; accent: string; price?: number | null; showPrice?: boolean; chance?: number | null }) {
   return (
     <div className="relative min-w-0 bg-black/30 px-3 py-2.5">
       <span aria-hidden className={`absolute bottom-0 left-0 top-0 w-1 ${accent}`} />
-      <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">{ticket.kicker}</p>
+      <p className="font-mono text-xs uppercase tracking-wide text-mute">{ticket.kicker}</p>
       <p
         className={`mt-1.5 font-display text-2xl uppercase leading-[0.9] tracking-wide sm:text-[1.7rem] ${
           ticket.empty ? "text-mute" : "text-paper"
@@ -133,7 +126,9 @@ function PickBox({ ticket, accent }: { ticket: PickTicket; accent: string }) {
       >
         {ticket.title}
       </p>
-      <p className={`mt-2 font-mono text-[10px] uppercase tracking-[0.16em] ${detailTone(ticket)}`}>{ticket.detail}</p>
+      {showPrice && !ticket.empty ? <p className="mt-2 text-xs text-mute">Saved odds <span className="font-mono text-paper">{american(price)}</span></p> : null}
+      {chance != null && !ticket.empty ? <p className="mt-1 text-xs text-mute">Estimated chance <span className="font-mono text-paper">{pct(chance, 0)}</span></p> : null}
+      <p className={`mt-2 text-sm ${detailTone(ticket)}`}>{ticket.result === "correct" ? "✓ Win" : ticket.result === "miss" ? "✕ Loss" : ticket.result === "push" ? "Push" : chance != null && !ticket.empty ? "Result pending" : ticket.detail}</p>
     </div>
   );
 }
@@ -158,7 +153,7 @@ function TeamLine({
       {marks.map((mark) => (
         <span
           key={mark.key}
-          className={`shrink-0 px-1.5 py-0.5 font-mono text-[10px] uppercase leading-none tracking-[0.12em] ${
+          className={`shrink-0 px-1.5 py-0.5 font-mono text-xs uppercase leading-none tracking-[0.12em] ${
             mark.tone === "gold" ? "bg-gold text-ink-950" : "bg-signal text-ink-950"
           }`}
         >

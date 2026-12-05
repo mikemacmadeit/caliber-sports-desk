@@ -12,7 +12,7 @@ def test_production_startup_retries_connection_but_still_checks_schema(monkeypat
     monkeypatch.setattr(settings, 'parquet_dir', tmp_path/'parquet')
     engine = MagicMock()
     connection = MagicMock()
-    connection.__enter__.return_value.execute.return_value.scalar_one.return_value = '20261116_04'
+    connection.__enter__.return_value.execute.return_value.scalar_one.return_value = '20261205_05'
     engine.connect.side_effect = [OperationalError('connect', {}, Exception('timeout')), connection]
     monkeypatch.setattr('spe.db.session.get_engine', lambda: engine)
     monkeypatch.setattr('time.sleep', lambda _: None)

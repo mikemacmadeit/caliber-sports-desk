@@ -53,7 +53,18 @@ jobs:
           done
           echo "$RUNNER_TEMP/pg-tools" >> "$GITHUB_PATH"
       - name: Test
-        run: python -m pytest -q
+        run: python -m pytest -q --junitxml=artifacts/pytest.xml
+      - name: Disposable API and worker overlap, readiness recovery and restore
+        run: python scripts/check_runtime_overlap.py --output artifacts/runtime-overlap.json
+      - name: Retain backend and recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-readiness
+          path: |
+            artifacts/pytest.xml
+            artifacts/runtime-overlap.json
+          retention-days: 14
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 15

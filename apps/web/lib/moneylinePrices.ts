@@ -3,11 +3,17 @@ import type { AtsRow } from "@/components/AtsBoard";
 type Quote = { home: number | null; away: number | null };
 
 const quotes = new Map<string, Quote>();
+const ABBR_ALIAS: Record<string, string> = { LA: "LAR", WSH: "WAS", JAC: "JAX" };
 
 function american(value: unknown): number | null {
   const price = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   if (!Number.isFinite(price) || Math.abs(price) < 100) return null;
   return price;
+}
+
+function abbrKey(value: string | null | undefined): string {
+  const raw = (value || "").toUpperCase();
+  return ABBR_ALIAS[raw] || raw;
 }
 
 function espnEventId(gameId: string): string | null {
@@ -56,7 +62,11 @@ async function eventsByTeams(league: "college-football" | "nfl", date: string): 
     const competitors = event.competitions?.[0]?.competitors ?? [];
     const home = competitors.find((team) => team.homeAway === "home")?.team?.abbreviation;
     const away = competitors.find((team) => team.homeAway === "away")?.team?.abbreviation;
-    if (home && away) found.set(`${away}@${home}`, event.id);
+    if (home && away) {
+      const key = `${abbrKey(away)}@${abbrKey(home)}`;
+      found.set(key, event.id);
+      found.set(`${away}@${home}`, event.id);
+    }
   }
   return found;
 }
@@ -74,8 +84,10 @@ export async function withMoneylinePrices(rows: AtsRow[], date: string): Promise
   await Promise.all(needed.map(async (row) => {
     const league = leaguePath(row.league_id);
     if (!league || byGame.has(row.game_id)) return;
+    const board = boards.get(league);
     const eventId = espnEventId(row.game_id)
-      ?? boards.get(league)?.get(`${row.away_abbr}@${row.home_abbr}`)
+      ?? board?.get(`${abbrKey(row.away_abbr)}@${abbrKey(row.home_abbr)}`)
+      ?? board?.get(`${row.away_abbr}@${row.home_abbr}`)
       ?? null;
     if (!eventId) return;
     const quote = await quoteFor(league, eventId).catch(() => ({ home: null, away: null }));

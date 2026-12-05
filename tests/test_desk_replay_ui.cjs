@@ -22,7 +22,7 @@ const mocked = {
   '@/lib/teams': {presentTeam: () => ({abbr:'TEST'})},
 };
 const context = {exports: {}, require: name => mocked[name] || require(name)};
-vm.runInNewContext(compiled + '\nexports.TestCard = DeskPickCard; exports.TestDaily = DailyTdResults; exports.TestScoringCase = ScoringCase; exports.TestRecommendationResults = RecommendationResults; exports.TestCustomerDetails = CustomerDetails; exports.TestDecisionResults = DailyDecisionResults;', context);
+vm.runInNewContext(compiled + '\nexports.TestCard = DeskPickCard; exports.TestDaily = DailyTdResults; exports.TestScoringCase = ScoringCase; exports.TestRecommendationResults = RecommendationResults; exports.TestCustomerDetails = CustomerDetails; exports.TestDecisionResults = DailyDecisionResults; exports.TestHypotheticalReturn = HypotheticalTdReturn; exports.TestGradedUnits = gradedUnits;', context);
 const base = {game_id:'g', league_id:'fbs', player_name:'Runner', team:'TEST', forecast:{p_estimate:.6}, book_price:200, retrospective:true};
 for (const [result, color, symbol] of [['scored','green','✓'], ['blank','red','✕']]) {
   const html = renderToStaticMarkup(React.createElement(context.exports.TestCard, {row:{...base,result,final_score:'14–21'}}));
@@ -31,7 +31,7 @@ for (const [result, color, symbol] of [['scored','green','✓'], ['blank','red',
   assert.ok(html.includes('absolute right-3 top-3'));
   assert.ok(html.includes(symbol));
   assert.ok(html.includes('Final 14–21'));
-  assert.ok(html.includes('Past-game rerun'));
+  assert.ok(html.includes('Historical replay'));
 }
 for (const result of ['pending','awaiting_box']) {
   const html = renderToStaticMarkup(React.createElement(context.exports.TestCard,{row:{...base,result}}));
@@ -48,7 +48,7 @@ const evidenceRow = {...base, desk_analysis: {matchup_features_active:true,
   current_context:{weather:{wind_mps:6,precip_probability:.2}}}};
 const evidenceHtml = renderToStaticMarkup(React.createElement(context.exports.TestCard,{row:evidenceRow}));
 assert.ok(evidenceHtml.includes('Recorded pregame comparison'));
-assert.ok(evidenceHtml.includes('More analysis'));
+assert.ok(evidenceHtml.includes('Evidence, comparisons and sources'));
 assert.ok(!evidenceHtml.includes('passing EPA'), 'Detailed research loads only on expansion');
 const lockedHtml = renderToStaticMarkup(React.createElement(context.exports.TestCard,{row:{...evidenceRow,locked:true}}));
 assert.ok(!lockedHtml.includes('passing EPA'));
@@ -81,7 +81,7 @@ const twoChoiceRow={...scoutingRow,retrospective:false,desk_analysis:{...scoutin
   decision_results:{value_candidate:{result:'blank'}}};
 const readableHtml=renderToStaticMarkup(React.createElement(context.exports.TestCard,{row:twoChoiceRow}));
 assert.ok(readableHtml.includes('Estimated chance to score') && readableHtml.includes('Saved odds'));
-assert.ok(readableHtml.includes('More analysis') && readableHtml.includes('most of the carries'));
+assert.ok(readableHtml.includes('Evidence, comparisons and sources') && readableHtml.includes('most of the carries'));
 // Native details stay closed initially. Verify useful facts are visible while
 // the longer explanation, payout lesson and risk discussion remain available.
 function collapsed(html) {
@@ -167,30 +167,37 @@ assert.ok(recommendationHtml.includes('+0.60u') && recommendationHtml.includes('
 assert.ok(recommendationHtml.includes('Research picks, scorer forecasts, and past-game reruns are excluded'));
 assert.equal(renderToStaticMarkup(React.createElement(context.exports.TestRecommendationResults,{})), '');
 console.log('Decision contract passed: favorite and lower-chance recommendations, research/pass labels, saved evidence, and server-qualified financial records.');
-const selectorSource = fs.readFileSync('apps/web/lib/atdDeskTakes.ts','utf8');
-const selectors = {exports:{}};
-vm.runInNewContext(ts.transpileModule(selectorSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,selectors);
-const candidate = { ...base, player_id:'p', price_freshness:{is_current_opportunity:true},
-  forecast:{p_estimate:.6,availability_status:'active'}, desk_analysis:{eligible:true,combination_status:'active'},
-  market_context:{usable:true}, team_implied_points:28 };
-assert.equal(selectors.exports.selectDeskTakes([candidate]).length,1);
-assert.equal(selectors.exports.selectDeskTakes([{...candidate,book_price:null}]).length,0);
-assert.equal(selectors.exports.selectDeskTakes([{...candidate,team_implied_points:18}]).length,0);
-assert.equal(selectors.exports.selectDeskTakes([{...candidate,market_context:{usable:false}}]).length,0);
-console.log('Frontend selector passed: missing price, weak team total, and missing context all pass.');
-const guarded = {...candidate, selection_safety:{eligible:true}, book_price:-250,forecast:{...candidate.forecast,p_estimate:.8}};
-const cheaper = {...guarded,player_id:'cheap',book_price:110,forecast:{...guarded.forecast,p_estimate:.71}};
-assert.equal(selectors.exports.selectDeskTakes([guarded,cheaper])[0].player_id,'p');
-assert.equal(selectors.exports.selectDeskTakes([{...guarded,selection_safety:{eligible:false}}]).length,0);
-console.log('Prospective selector passed: blocked candidates excluded, highest qualifying chance retained.');
+// Browser filtering cannot replace the selected identity or saved price.
+assert.ok(!fs.readFileSync("apps/web/components/PropExplorer.tsx", "utf8").includes("selectDeskTakes"));
 const dailyHtml = renderToStaticMarkup(React.createElement(context.exports.TestDaily, {
   rows:[{...base,result:'scored',game_status:'final'},{...base,result:'blank',game_status:'final'},{...base,result:'awaiting_box',game_status:'final'}],
   date:'2026-11-14',filter:'all',onFilter:()=>{},
 }));
-assert.ok(dailyHtml.includes('1 winners') && dailyHtml.includes('1 losers'));
-assert.ok(dailyHtml.includes('2 graded scorer selections') && dailyHtml.includes('not a betting return'));
+assert.ok(dailyHtml.includes('Scored 1') && dailyHtml.includes('No TD 1'));
+assert.ok(dailyHtml.includes('Main selections:') && dailyHtml.includes('Alternates:') && dailyHtml.includes('not a betting return'));
 assert.ok(dailyHtml.includes('1 final games await'));
-console.log('Daily summary passed: ungraded players are excluded from hit rate.');
+const separateHtml = renderToStaticMarkup(React.createElement(context.exports.TestDaily, {
+  rows:[{...base,player_id:'main',result:'blank',game_status:'final',
+    decision:{value_candidate:{player_id:'alternate'}},decision_results:{value_candidate:{result:'scored'}}}],
+  date:'2026-11-14',filter:'all',onFilter:()=>{},
+}));
+assert.match(separateHtml, /Main selections:<\/span>[\s\S]*?0 scored[\s\S]*?1 no TD/);
+assert.match(separateHtml, /Alternates:<\/span>[\s\S]*?1 scored · 0 no TD/);
+assert.ok(separateHtml.includes('Scored 0') && separateHtml.includes('No TD 1'), 'Main result filters must count the main picks they display');
+assert.ok(!separateHtml.includes('Units') && !separateHtml.includes('hypothetical_unit_profit'), 'Scorer strip must not headline betting returns');
+console.log('Daily summary passed: main and alternate outcomes are distinct; ungraded players and hypothetical returns stay separate.');
+for (const price of [null, undefined, NaN, Infinity, -Infinity, 0, 99, -99]) {
+  const unpriced = {...base,game_status:'final',result:'scored',book_price:price};
+  const html = renderToStaticMarkup(React.createElement(context.exports.TestHypotheticalReturn,{rows:[unpriced]}));
+  assert.ok(html.includes('No priced, graded selections') && !html.includes('0.00 hypothetical units'), 'Missing or invalid saved odds cannot create a return');
+  assert.equal(context.exports.TestGradedUnits([unpriced]),null);
+}
+const ungradedReturn = renderToStaticMarkup(React.createElement(context.exports.TestHypotheticalReturn,{rows:[{...base,game_status:'scheduled',result:'pending'}]}));
+assert.ok(ungradedReturn.includes('No priced, graded selections'));
+const mixedPriced = [{...base,game_status:'final',result:'scored',book_price:200},{...base,game_status:'final',result:'scored',book_price:null}];
+assert.equal(context.exports.TestGradedUnits(mixedPriced),1,'The price exercise counts only the valid saved quote');
+assert.equal(context.exports.TestGradedUnits([{...base,player_id:'main',result:'pending',book_price:null,decision:{value_candidate:{player_id:'alt',american:null}},decision_results:{value_candidate:{result:'scored'}}}]),null,'Unpriced alternate outcomes are excluded too');
+console.log('Hypothetical returns passed: missing/invalid odds and ungraded selections cannot fabricate returns.');
 
 async function checkIndependentLoading() {
   const effects=[], updates=[], pending={}; let stateIndex=0;

@@ -29,15 +29,15 @@ export function ForgotForm() {
       }
       setSent(true);
     } catch {
-      setError("The desk didn’t answer. Try again.");
+      setError("Could not connect. Please try again.");
     }
     setPending(false);
   }
 
   if (sent) {
     return (
-      <div className="plate max-w-md space-y-4 px-5 py-6">
-        <p className="text-sm text-paper/80">If that email has an account, the reset link is on its way.</p>
+      <div className="plate w-full space-y-5 px-5 py-6">
+        <div role="status" aria-live="polite"><h2 className="text-xl font-medium">Check your email</h2><p className="mt-2 text-sm text-paper/80">If that email has an account, the reset link is on its way.</p></div>
         <Link href="/login" className="inline-flex min-h-11 items-center font-display text-xl uppercase tracking-wide text-gold">
           Back to log in
         </Link>
@@ -46,9 +46,9 @@ export function ForgotForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="plate max-w-md space-y-4 px-5 py-6">
+    <form onSubmit={onSubmit} className="plate w-full space-y-5 px-5 py-6">
       <label className="block">
-        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">Email</span>
+        <span className="text-sm font-medium text-paper">Email</span>
         <input
           className="field-input mt-2"
           type="email"
@@ -63,9 +63,9 @@ export function ForgotForm() {
       <button
         type="submit"
         disabled={pending}
-        className="inline-flex min-h-11 items-center bg-gold px-4 font-display text-xl uppercase tracking-wide text-ink-950 disabled:opacity-60"
+        className="btn-primary w-full"
       >
-        {pending ? "Working" : "Send reset link"}
+        {pending ? "Sending..." : "Send reset link"}
       </button>
       <p className="text-sm text-mute">
         <Link href="/login" className="text-gold">

@@ -100,7 +100,7 @@ def init_db() -> None:
                 revision = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             except Exception as exc:
                 raise RuntimeError("Database migration required: run alembic -c infra/alembic.ini upgrade head before starting production.") from exc
-            if revision != "20261116_04":
+            if revision != "20261205_05":
                 raise RuntimeError("Database schema is not at the release revision.")
         settings.parquet_dir.mkdir(parents=True, exist_ok=True)
         return

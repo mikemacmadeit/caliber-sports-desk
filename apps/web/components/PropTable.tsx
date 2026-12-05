@@ -22,7 +22,7 @@ function GradeMark({ tone }: { tone: "win" | "loss" | null }) {
 }
 
 function NeedsPrice() {
-  return <span className="font-mono text-[10px] uppercase tracking-wider text-mute">Needs price</span>;
+  return <span className="font-mono text-xs uppercase tracking-wider text-mute">Odds unavailable</span>;
 }
 
 function situationLine(codes: string[] | undefined) {
@@ -38,7 +38,7 @@ function situationLine(codes: string[] | undefined) {
 export function PriceFreshnessBadge({ freshness }: { freshness?: PriceFreshness }) {
   if (!freshness || freshness.status === "missing") {
     return (
-      <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">No timestamp</div>
+      <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">Price time unavailable</div>
     );
   }
   const age =
@@ -50,12 +50,12 @@ export function PriceFreshnessBadge({ freshness }: { freshness?: PriceFreshness 
   const stale = freshness.status === "stale" || !freshness.is_current_opportunity;
   return (
     <div
-      className={`mt-1 font-mono text-[10px] uppercase tracking-wider ${
+      className={`mt-1 font-mono text-xs uppercase tracking-wider ${
         stale ? "text-heat" : "text-mute"
       }`}
       title={freshness.source_timestamp || freshness.captured_at || undefined}
     >
-      {stale ? "Last posted" : "Fresh"} · {age}
+      {stale ? "Recheck odds" : "Checked"} · {age}
     </div>
   );
 }
@@ -72,17 +72,17 @@ export function PropTable({ rows, call }: { rows: PropRow[]; call?: "scorer" }) 
     <>
     <div className="space-y-3 md:hidden">
       {rows.map((r) => {
-        const club = presentTeam({ abbreviation: r.team, mark: r.team_mark });
+        const club = presentTeam({ abbreviation: r.team, mark: r.team_mark, league: r.league_id });
         const pick = r.pick || `${marketLabel(r.market_id)} ${r.side}${r.line != null ? ` ${r.line}` : ""}`;
         const tone = gradeTone(r.result);
         return (
-          <Link key={r.outcome_id} href={`/games/${r.game_id}`} className={`relative block rounded-xl border px-4 py-4 ${tone === "win" ? "border-green-500 bg-green-950/50" : tone === "loss" ? "border-red-500 bg-red-950/50" : "plate"}`}>
+          <Link key={r.outcome_id} href={`/games/${r.game_id}`} className={`pick-card relative block rounded-xl border px-4 py-4 ${tone === "win" ? "border-green-500 bg-green-950/50" : tone === "loss" ? "border-red-500 bg-red-950/50" : "plate"}`}>
             <GradeMark tone={tone} />
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2">
                 <TeamMark team={club} size="sm" />
                 <div className="min-w-0">
-                  <p className="truncate font-display text-2xl uppercase leading-none tracking-wide">{r.player_name}</p>
+                  <p className="font-display text-2xl uppercase leading-none tracking-wide">{r.player_name}</p>
                   <p className="mt-1 truncate text-sm text-mute">
                     {r.team} vs {r.opponent}
                   </p>
@@ -94,12 +94,9 @@ export function PropTable({ rows, call }: { rows: PropRow[]; call?: "scorer" }) 
               {pick}
             </p>
             <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
-              <Interval
-                p={r.forecast.p_estimate ?? 0}
-                lo={r.forecast.confidence_interval?.[0] ?? r.forecast.p_estimate ?? 0}
-                hi={r.forecast.confidence_interval?.[1] ?? r.forecast.p_estimate ?? 0}
-              />
+              <div><p className="mb-1 text-xs text-mute">Estimated chance</p>{r.forecast.p_estimate == null ? <p className="text-sm text-mute">Unavailable</p> : <Interval p={r.forecast.p_estimate} lo={r.forecast.confidence_interval?.[0] ?? r.forecast.p_estimate} hi={r.forecast.confidence_interval?.[1] ?? r.forecast.p_estimate} />}</div>
               <div className="text-right">
+                <p className="mb-1 text-xs text-mute">Saved odds</p>
                 {r.book_price == null ? (
                   <NeedsPrice />
                 ) : (
@@ -107,28 +104,31 @@ export function PropTable({ rows, call }: { rows: PropRow[]; call?: "scorer" }) 
                 )}
               </div>
             </div>
+            <p className="mt-3 text-sm text-mute">{r.forecast.research_only || r.data_tier === "research" ? "Research only · " : ""}Availability: {(r.forecast.availability_status ?? "unknown").replaceAll("_", " ")}</p>
+            <PriceFreshnessBadge freshness={r.price_freshness || r.forecast.price_freshness} />
+            <p className={`mt-2 text-sm font-semibold ${tone === "win" ? "text-green-300" : tone === "loss" ? "text-red-300" : "text-mute"}`}>{resultLabel(r.result)}</p>
           </Link>
         );
       })}
     </div>
     <div className="plate hidden overflow-x-auto md:block">
       <table className="w-full min-w-[980px] text-left text-sm">
-        <thead className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+        <thead className="font-mono text-xs uppercase tracking-wide text-mute">
           <tr className="border-b border-white/10 bg-black/30">
             <th className="px-4 py-3 font-medium">Player</th>
             <th className="px-4 py-3 font-medium">Pick</th>
-            <th className="px-4 py-3 font-medium">Chance this side hits</th>
-            <th className="px-4 py-3 font-medium">Price</th>
+            <th className="px-4 py-3 font-medium">Estimated chance</th>
+            <th className="px-4 py-3 font-medium">Saved odds</th>
             <th className="px-4 py-3 font-medium">EV</th>
             <th className="px-4 py-3 font-medium">Haircut</th>
-            <th className="px-4 py-3 font-medium">Call</th>
+            <th className="px-4 py-3 font-medium">Selection status</th>
             <th className="px-4 py-3 font-medium">Status</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => {
             const hot = (r.forecast.ev_after_haircut ?? -1) >= 0.04;
-            const club = presentTeam({ abbreviation: r.team, mark: r.team_mark });
+            const club = presentTeam({ abbreviation: r.team, mark: r.team_mark, league: r.league_id });
             const tone = gradeTone(r.result);
             return (
               <tr
@@ -145,11 +145,11 @@ export function PropTable({ rows, call }: { rows: PropRow[]; call?: "scorer" }) 
                       <TierChip tier={r.data_tier || r.forecast.data_tier} />
                       <span className="font-medium group-hover:text-gold">{r.player_name}</span>
                     </div>
-                    <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">
+                    <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">
                       {r.team} vs {r.opponent} · {kickoff(r.kickoff_utc)}
                     </div>
                     {r.research_signal ? (
-                      <div className="mt-1 max-w-xs text-[11px] leading-snug text-gold">
+                      <div className="mt-1 max-w-xs text-xs leading-snug text-gold">
                         {r.research_signal.market_id
                           ? `${r.research_signal.market_id} opportunity`
                           : `${r.research_signal.metric ?? "signal"} ${r.research_signal.direction ?? ""}`.trim()}{" "}
@@ -169,32 +169,29 @@ export function PropTable({ rows, call }: { rows: PropRow[]; call?: "scorer" }) 
                       {r.pick || `${marketLabel(r.market_id)} ${r.side}${r.line != null ? ` ${r.line}` : ""}`}
                     </div>
                   </div>
+                  <p className={`mt-2 text-sm ${tone === "win" ? "text-green-300" : tone === "loss" ? "text-red-300" : "text-mute"}`}>{resultLabel(r.result)}</p>
                   {r.projection != null ? (
-                    <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">
+                    <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">
                       Projects {r.projection} {r.projection_unit || ""}
                       {r.projection_games ? ` · last ${r.projection_games} played` : ""}
                       {r.model_lean === true ? " · model side" : r.model_lean === false ? " · other side" : ""}
                     </div>
                   ) : (
-                    <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">
+                    <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">
                       {marketLabel(r.market_id)}
                     </div>
                   )}
                 </td>
                 <td className="px-4 py-3">
-                  <Interval
-                    p={r.forecast.p_estimate ?? 0}
-                    lo={r.forecast.confidence_interval?.[0] ?? r.forecast.p_estimate ?? 0}
-                    hi={r.forecast.confidence_interval?.[1] ?? r.forecast.p_estimate ?? 0}
-                  />
+                  {r.forecast.p_estimate == null ? <span className="text-mute">Unavailable</span> : <Interval p={r.forecast.p_estimate} lo={r.forecast.confidence_interval?.[0] ?? r.forecast.p_estimate} hi={r.forecast.confidence_interval?.[1] ?? r.forecast.p_estimate} />}
                 </td>
                 <td className="px-4 py-3 font-mono text-base text-paper">
                   {r.book_price == null ? (
-                    <span className="text-[11px] uppercase tracking-wider text-mute">No book price</span>
+                    <span className="text-xs uppercase tracking-wider text-mute">No book price</span>
                   ) : (
                     <>
                       {american(r.book_price)}
-                      <div className="text-[10px] uppercase tracking-wider text-mute">
+                      <div className="text-xs uppercase tracking-wider text-mute">
                         {r.bookmaker || "book"}
                       </div>
                       <PriceFreshnessBadge
@@ -212,23 +209,23 @@ export function PropTable({ rows, call }: { rows: PropRow[]; call?: "scorer" }) 
                 <td className="px-4 py-3">
                   <RecChip status={call ?? r.forecast.recommendation_status} />
                   {(r.forecast.research_only || r.data_tier === "research") && (
-                    <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-gold">
+                    <div className="mt-1 font-mono text-xs uppercase tracking-wider text-gold">
                       Research only
                     </div>
                   )}
                 </td>
                 <td className="px-4 py-3">
                   <div
-                    className="whitespace-nowrap font-mono text-[11px] uppercase tracking-wider"
+                    className="whitespace-nowrap font-mono text-xs uppercase tracking-wider"
                     title={(r.forecast.reason_codes ?? []).join(" · ")}
                   >
                     {(r.forecast.availability_status ?? "unknown").replaceAll("_", " ")}
                   </div>
-                  <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">
+                  <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">
                     {r.forecast.model_version}
                   </div>
                   {situationLine(r.forecast.reason_codes) ? (
-                    <div className="mt-1 max-w-[16rem] font-mono text-[10px] uppercase tracking-wider text-paper/70">
+                    <div className="mt-1 max-w-[16rem] font-mono text-xs uppercase tracking-wider text-paper/70">
                       {situationLine(r.forecast.reason_codes)}
                     </div>
                   ) : null}
@@ -241,4 +238,13 @@ export function PropTable({ rows, call }: { rows: PropRow[]; call?: "scorer" }) 
     </div>
     </>
   );
+}
+
+function resultLabel(result?: string) {
+  if (result === "win" || result === "scored") return "Win";
+  if (result === "loss" || result === "blank") return "Loss";
+  if (result === "push") return "Push";
+  if (result === "void") return "Void";
+  if (result === "awaiting_box") return "Pending · awaiting confirmed result";
+  return "Pending";
 }

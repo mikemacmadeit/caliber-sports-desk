@@ -67,14 +67,14 @@ export function PropDeskPanel({ league, date, initial }: { league: string; date:
         ) : locked && calls.length === 0 ? (
           <LockedCall
             title="Desk picks are locked"
-            detail="One call per game opens at kickoff. Subscribers see the desk now — $19.99 a month."
+            detail="One call per game opens at kickoff. Subscribers see the desk now."
           />
         ) : calls.length > 0 ? (
           <>
             {locked ? (
               <LockedCall
                 title="The rest of the desk is locked"
-                detail="Finished games stay up. Subscribers see the calls that have not kicked off — $19.99 a month."
+                detail="Finished games stay up. Subscribers see the calls that have not kicked off."
               />
             ) : null}
             <PropDesk calls={calls} />

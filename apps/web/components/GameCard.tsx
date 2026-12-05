@@ -41,15 +41,15 @@ export function GameCard({ game, featured = false }: { game: SlateGame; featured
               </span>
             ) : null}
             {game.status === "in_progress" && !featured ? (
-              <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-signal">Live</span>
+              <span className="font-mono text-xs text-signal">Live</span>
             ) : null}
             {game.status === "final" && !featured ? (
-              <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">Final</span>
+              <span className="font-mono text-xs text-mute">Final</span>
             ) : null}
             <LeagueBadge league={game.league_id} />
             {game.status === "final" ? null : <TierChip tier={game.data_tier} />}
             {game.conference ? (
-              <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-mute">{game.conference}</span>
+              <span className="font-mono text-xs text-mute">{game.conference}</span>
             ) : null}
           </div>
           <Freshness minutes={game.model_freshness_minutes} />
@@ -79,14 +79,14 @@ export function GameCard({ game, featured = false }: { game: SlateGame; featured
 
         <div className="mt-5 flex flex-col gap-3 border-t border-white/10 pt-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="grid min-w-0 flex-1 grid-cols-3 gap-3">
-            <Fact label="Kick" value={when.day} detail={when.time} />
+            <Fact label="Kickoff" value={when.day} detail={when.time} />
             <Fact label="Venue" value={shortVenue(game.venue.name)} detail={`${game.venue.surface} · ${game.venue.roof_type}`} />
             <Fact
-              label="Air"
+              label="Weather"
               value={game.weather ? cToF(game.weather.temperature_c) : "—"}
               detail={
                 !game.weather
-                  ? "No read"
+                  ? "Unavailable"
                   : observed
                     ? "Observed, not a forecast"
                     : `${mpsToMph(game.weather.wind_mps)}${rain}${alerts}`
@@ -96,7 +96,7 @@ export function GameCard({ game, featured = false }: { game: SlateGame; featured
           <span className="self-end font-display text-xl uppercase tracking-wide text-gold">Open →</span>
         </div>
         {game.research?.headline ? (
-          <p className="mt-3 font-mono text-[10px] uppercase tracking-wider text-gold">
+          <p className="mt-3 font-mono text-xs text-gold">
             Research · {game.research.headline}
           </p>
         ) : null}
@@ -114,7 +114,7 @@ function MatchDivider({ game, featured = false }: { game: SlateGame; featured?: 
       </div>
     );
   }
-  return <div className="font-mono text-[10px] uppercase tracking-[0.28em] text-signal">at</div>;
+  return <div className="font-mono text-xs text-signal">at</div>;
 }
 
 function finalScore(game: SlateGame) {
@@ -137,7 +137,7 @@ function TeamSide({
     <div className={`min-w-0 ${align === "right" ? "text-right" : ""}`}>
       <div
         className={`truncate font-display uppercase leading-none tracking-tight text-paper ${
-          featured ? "text-5xl sm:text-8xl" : "text-4xl sm:text-6xl"
+          featured ? "text-4xl sm:text-6xl" : "text-3xl sm:text-4xl"
         }`}
       >
         {abbr}
@@ -154,9 +154,9 @@ function shortVenue(name: string) {
 function Fact({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
     <div className="min-w-0">
-      <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">{label}</div>
+      <div className="font-mono text-xs text-mute">{label}</div>
       <div className="mt-1 line-clamp-2 text-sm leading-snug text-paper">{value}</div>
-      <div className="truncate font-mono text-[10px] uppercase tracking-wider text-mute">{detail}</div>
+      <div className="mt-1 text-xs leading-relaxed text-mute">{detail}</div>
     </div>
   );
 }

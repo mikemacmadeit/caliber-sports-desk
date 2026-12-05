@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
@@ -63,7 +63,7 @@ def backup(url_string, destination):
         source = Path(url.database).resolve()
         if not source.is_file() or source == path:
             raise ValueError("Existing SQLite source required")
-        with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as src, sqlite3.connect(path) as dst:
+        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(path)) as dst:
             src.backup(dst)
             if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("Backup integrity check failed")
@@ -86,11 +86,27 @@ def backup(url_string, destination):
     return manifest
 
 
-def restore_drill(backup_path, target_url):
-    path, url = Path(backup_path).resolve(), database_url(target_url)
+def verify_backup(backup_path, max_age_hours=24, now=None):
+    """Verify a retained copy without opening its source database or restoring it."""
+    path = Path(backup_path).resolve()
     manifest = json.loads(Path(str(path) + ".json").read_text(encoding="utf-8"))
+    if manifest.get("format") != 1 or manifest.get("engine") not in {"sqlite", "postgresql"}:
+        raise ValueError("Unsupported backup manifest")
     if manifest["sha256"] != checksum(path):
         raise ValueError("Backup checksum mismatch")
+    created = datetime.fromisoformat(manifest["created_at"])
+    if created.tzinfo is None:
+        raise ValueError("Backup timestamp must include a timezone")
+    age = ((now or datetime.now(UTC)) - created).total_seconds() / 3600
+    if age < 0 or (max_age_hours is not None and age > max_age_hours):
+        raise ValueError("Backup is future-dated or exceeds the age budget")
+    return {"ok": True, "age_hours": round(age, 3), "sha256": manifest["sha256"], "engine": manifest["engine"]}
+
+
+def restore_drill(backup_path, target_url):
+    path, url = Path(backup_path).resolve(), database_url(target_url)
+    verify_backup(path, max_age_hours=None)
+    manifest = json.loads(Path(str(path) + ".json").read_text(encoding="utf-8"))
     if url.get_backend_name() != manifest["engine"]:
         raise ValueError("Backup engine does not match restore target")
     if url.get_backend_name() == "sqlite":
@@ -98,7 +114,7 @@ def restore_drill(backup_path, target_url):
         if target.exists() or not target.name.endswith("_restore_test.db"):
             raise ValueError("Restore requires a new *_restore_test.db file")
         target.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as src, sqlite3.connect(target) as dst:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as src, closing(sqlite3.connect(target)) as dst:
             src.backup(dst)
             if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("Restored database integrity check failed")
@@ -123,20 +139,32 @@ def restore_drill(backup_path, target_url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["backup", "restore-drill"])
+    parser.add_argument("action", choices=["backup", "verify-backup", "restore-drill"])
     parser.add_argument("file", type=Path)
     parser.add_argument("--url-env", default="DATABASE_URL")
+    parser.add_argument("--max-age-hours", type=float, default=24, help="Maximum retained-copy age for verify-backup")
+    parser.add_argument("--output", type=Path, help="Write a credential-free verification report")
     args = parser.parse_args()
     url = os.environ.get(args.url_env)
-    if not url:
+    if not url and args.action != "verify-backup":
         parser.error(f"Set {args.url_env}; credentials are never accepted on the command line")
+    if args.max_age_hours <= 0:
+        parser.error("Use a positive backup age budget")
     try:
-        result = backup(url, args.file) if args.action == "backup" else restore_drill(args.file, url)
+        if args.action == "verify-backup":
+            result = verify_backup(args.file, args.max_age_hours)
+        else:
+            result = backup(url, args.file) if args.action == "backup" else restore_drill(args.file, url)
     except Exception as exc:
         # Library exceptions can embed connection strings; only known validation messages are safe.
         print(json.dumps({"ok": False, "error": str(exc) if isinstance(exc, (ValueError, RuntimeError)) else type(exc).__name__}))
         return 1
-    print(json.dumps(result, indent=2))
+    result = {"checked_at": datetime.now(UTC).isoformat(), "action": args.action, **result}
+    body = json.dumps(result, indent=2)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(body, encoding="utf-8")
+    print(body)
     return 0
 
 

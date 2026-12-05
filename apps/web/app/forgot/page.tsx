@@ -5,7 +5,7 @@ export const metadata = { title: "Reset password — Caliber" };
 
 export default function ForgotPage() {
   return (
-    <div className="space-y-8">
+    <div className="mx-auto w-full max-w-md space-y-6">
       <PageHeader kicker="Account" title="Reset password" lede="We’ll email a link that expires in one hour." />
       <ForgotForm />
     </div>

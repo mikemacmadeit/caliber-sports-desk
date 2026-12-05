@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { gradeDeskCalls } from "@/lib/closeLedger";
 import { allowedOrigin } from "@/lib/requestOrigin";
 
 const API = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -27,14 +26,6 @@ async function proxy(request: NextRequest, path: string[]) {
     if (request.method === "GET" && (res.status === 502 || res.status === 503)) {
       await new Promise((resolve) => setTimeout(resolve, 600));
       res = await pull();
-    }
-    if (request.method === "GET" && path.join("/") === "v1/props/desk" && res.ok) {
-      const date = url.searchParams.get("date");
-      if (date) {
-        const payload = JSON.parse(new TextDecoder().decode(await res.arrayBuffer())) as { calls?: Parameters<typeof gradeDeskCalls>[1] };
-        payload.calls = await gradeDeskCalls(date, payload.calls || []);
-        return NextResponse.json(payload, { headers: { "Cache-Control": "private, no-store", "Vary": "Cookie" } });
-      }
     }
     const payload = await res.arrayBuffer();
     return new NextResponse(payload, { status: res.status, headers: {

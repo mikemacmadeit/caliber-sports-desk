@@ -11,6 +11,8 @@ export function ResetForm() {
   const params = useSearchParams();
   const token = params.get("token") || "";
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [invalidLink, setInvalidLink] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -26,26 +28,39 @@ export function ResetForm() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(typeof data.detail === "string" ? data.detail : "That didn’t work.");
+        const message = typeof data.detail === "string" ? data.detail : "That did not work.";
+        if (/reset link.*(no longer valid|expired|invalid)/i.test(message)) setInvalidLink(true);
+        setError(message);
         setPending(false);
         return;
       }
       router.push("/account");
       router.refresh();
     } catch {
-      setError("The desk didn’t answer. Try again.");
+      setError("Could not connect. Please try again.");
       setPending(false);
     }
   }
 
+  if (!token || invalidLink) {
+    return (
+      <section className="plate space-y-4 px-5 py-6">
+        <h2 className="text-xl font-medium">{invalidLink ? "This reset link has expired or was already used" : "A reset link is required"}</h2>
+        <p role="status" className="text-sm leading-relaxed text-mute">Request a new email, then open its link to choose a password.</p>
+        <Link href="/forgot" className="btn-primary">Request a new link</Link>
+      </section>
+    );
+  }
+
   return (
-    <form onSubmit={onSubmit} className="plate max-w-md space-y-4 px-5 py-6">
-      {token ? null : <p className="text-sm text-heat">This reset link is missing. Ask for a new one.</p>}
+    <form onSubmit={onSubmit} className="plate w-full space-y-5 px-5 py-6" aria-busy={pending}>
       <label className="block">
-        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">New password</span>
+        <span className="text-sm font-medium text-paper">New password</span>
         <input
           className="field-input mt-2"
-          type="password"
+          type={showPassword ? "text" : "password"}
+          id="reset-password"
+          aria-describedby="reset-password-requirements"
           maxLength={200}
           autoComplete="new-password"
           required
@@ -54,13 +69,15 @@ export function ResetForm() {
           onChange={(event) => setPassword(event.target.value)}
         />
       </label>
+      <p id="reset-password-requirements" className="text-sm text-mute">Use 8 to 200 characters.</p>
+      <button type="button" aria-controls="reset-password" aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)} className="min-h-11 text-sm text-gold">{showPassword ? "Hide password" : "Show password"}</button>
       {error ? <p role="alert" className="text-sm text-heat">{error}</p> : null}
       <button
         type="submit"
         disabled={pending || !token}
-        className="inline-flex min-h-11 items-center bg-gold px-4 font-display text-xl uppercase tracking-wide text-ink-950 disabled:opacity-60"
+        className="btn-primary w-full"
       >
-        {pending ? "Working" : "Save password"}
+        {pending ? "Saving..." : "Save password"}
       </button>
       <p className="text-sm text-mute">
         <Link href="/forgot" className="text-gold">

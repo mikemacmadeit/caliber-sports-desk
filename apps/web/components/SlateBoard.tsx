@@ -69,8 +69,8 @@ export function SlateBoard({
             className="field-input max-w-xs"
             aria-label="Find a team"
           />
-          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-mute">
-            {visible.length} of {games.length}
+          <span className="text-xs text-mute" role="status">
+            {visible.length} of {games.length} games
           </span>
         </div>
         {conferences.length > 1 ? (
@@ -175,7 +175,8 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
-      className={`shrink-0 px-3 py-1.5 font-display text-lg uppercase tracking-wide ${
+      aria-pressed={active}
+      className={`min-h-11 shrink-0 rounded-md px-3 py-2 text-sm ${
         active ? "bg-gold text-ink-950" : "border border-white/15 text-mute hover:text-paper"
       }`}
     >

@@ -11,12 +11,12 @@ export default async function BestBetsPage({ searchParams }: { searchParams: Pro
   const league = validLeague(params.league);
   const date = validDay(params.date) || slateToday();
   const days = await apiGet<SlateDays>(`/v1/days?league=${encodeURIComponent(league)}`).catch(() => null);
-  return <div className="space-y-8">
-    <PageHeader kicker="This day's card" title="Qualified opportunities"
-      lede="Every spread and desk player prop from the day. Anytime touchdowns stay on their own page. Green is a win, red is a loss, and the day's total sits at the top."
+  return <div className="space-y-6">
+    <PageHeader kicker="Saved selections" title="Published"
+      lede="Saved spreads and player props for this day. Each card shows its qualification and result."
       action={<LeagueToggle value={league} basePath="/best-bets" date={date} today={slateToday()} />} />
     {days ? <DayStrip today={days.today} dates={days.dates} selected={date} basePath="/best-bets" league={league} /> : null}
-    <PublicRecord league={league} />
     <BestBetsPanel key={`${league}:${date}`} league={league} date={date} />
+    <PublicRecord league={league} />
   </div>;
 }

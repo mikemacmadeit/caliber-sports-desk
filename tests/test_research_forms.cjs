@@ -5,7 +5,7 @@ const ts = require('typescript');
 const React = require('react');
 
 // Exercise the real event handlers with persistent hook state and mocked API calls.
-function mount(name, props) {
+function mount(name, props, detail = {}) {
   const state = [];
   let cursor = 0;
   const calls = [];
@@ -22,7 +22,7 @@ function mount(name, props) {
     '@/lib/format': {},
     '@/lib/browserApi': {
       browserPost: async (path, body) => { calls.push({path, body}); return {run_id: 'run'}; },
-      browserGet: async () => ({draw_count: 1000}),
+      browserGet: async () => ({draw_count: 1000, ...detail}),
     },
   };
   const context = {exports: {}, require: name => mocked[name] || require(name)};
@@ -59,6 +59,29 @@ const games = ['A', 'B'].map(id => ({game_id: id, league_id: 'nfl',
       assert.equal(form.render().props.children.at(-1), null, 'Changed inputs clear old results');
     }
   }
+  const scenario = mount('ScenarioLab', {games}, {
+    provenance: {market_context: {home_implied_points: 24.5, away_implied_points: 20.5}},
+    overrides: {home_points: 28},
+  });
+  let scoreInputs = nodes(scenario.render(), 'input').filter(node => node.props.placeholder === 'Use saved baseline');
+  change(scoreInputs[0], '28');
+  await nodes(scenario.render(), 'button')[0].props.onClick();
+  assert.equal(scenario.calls[0].body.scenario_overrides.home_points, 28);
+  let result = scenario.render().props.children.at(-1);
+  const comparison = nodes(result.type(result.props), 'dd').map(node => node.props.children);
+  assert.deepEqual(comparison, ['24.5', '28.0', '20.5', '20.5'], 'Use actual response baseline beside the changed expectation');
+  nodes(scenario.render(), 'button')[1].props.onClick();
+  assert.equal(scenario.render().props.children.at(-1), null, 'Reset clears the old scenario result');
+  scoreInputs = nodes(scenario.render(), 'input').filter(node => node.props.placeholder === 'Use saved baseline');
+  assert.ok(scoreInputs.every(node => node.props.value === ''), 'Reset removes score overrides');
+  await nodes(scenario.render(), 'button')[0].props.onClick();
+  assert.equal(Object.keys(scenario.calls[1].body.scenario_overrides).length, 0, 'The next run uses the saved baseline');
+
+  const unavailable = mount('ScenarioLab', {games});
+  await nodes(unavailable.render(), 'button')[0].props.onClick();
+  result = unavailable.render().props.children.at(-1);
+  assert.ok(nodes(result.type(result.props), 'dd').every(node => node.props.children === 'Unavailable'), 'Missing baseline values must not become zeroes or fabricated estimates');
+
   const form = mount('ParlayForm', {games, props: [
     {game_id: 'A', player_id: 'p', player_name: 'Player', market_id: 'anytime_td'},
     {game_id: 'A', player_id: 'p', player_name: 'Player', market_id: 'anytime_td'},

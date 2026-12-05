@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { DayStrip, EmptyDay } from "@/components/DayStrip";
 import { LockedCall } from "@/components/LockedCall";
 import { PublicRecord } from "@/components/PublicRecord";
@@ -10,7 +11,7 @@ import type { QualifiedPrice, QualifiedSpread } from "@/components/QualifiedBoar
 import type { PropDeskCall } from "@/components/PropDesk";
 import { validDay, validLeague, dayParts, slateToday, type SlateDays, withQuery } from "@/lib/days";
 import { gameParlays } from "@/lib/gameParlays";
-import { kickoffParts, pct } from "@/lib/format";
+import { kickoffParts } from "@/lib/format";
 import { collapseSlateGames, withoutSameGameSpreads } from "@/lib/sameGame";
 
 export const metadata = {
@@ -57,14 +58,13 @@ export default async function ParlaysPage({
     ...sameGame.filter((ticket) => !seen.has(ticket.id)),
     ...(card.data?.tickets ?? []),
   ]);
-  const lead = tickets[0];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         kicker={when}
-        title="Parlay card"
-        lede="A ticket can pair legs from different games, or mix a side, a scorer, and a prop from one game. A chance far from the price stays off."
+        title="Parlays"
+        lede="Research tickets built from the day's selections. Every leg must win."
         action={<LeagueToggle value={league} basePath="/parlays" date={selected} today={today} />}
       />
 
@@ -85,26 +85,19 @@ export default async function ParlaysPage({
         />
       ) : null}
 
-      <PublicRecord league={league} />
-
       {card.data?.locked && tickets.length === 0 ? (
         <LockedCall
           title="The tickets are locked"
-          detail="They open when the games kick off. Subscribers see them now — $19.99 a month."
+          detail="They open when the games kick off. Subscribers see them now."
         />
       ) : card.data && gamesOnSlate > 0 && tickets.length > 0 ? (
         <>
           {card.data.locked ? (
             <LockedCall
               title="The rest of the tickets are locked"
-              detail="Finished tickets stay on the card. Subscribers see the ones that have not kicked off — $19.99 a month."
+              detail="Finished tickets stay on the card. Subscribers see the ones that have not kicked off."
             />
           ) : null}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Stat label="Tickets" value={String(tickets.length).padStart(2, "0")} hint="Built for this slate" />
-            <Stat label="In play" value={String(card.data.eligible_legs).padStart(2, "0")} hint="Legs close to the number" />
-            <Stat label="Lead" value={lead ? pct(lead.joint_probability, lead.joint_probability < 0.1 ? 1 : 0) : "—"} hint={lead?.title ?? ""} />
-          </div>
           <ParlayBoard tickets={tickets} />
           <p className="max-w-3xl text-xs leading-relaxed text-mute">
             Built {kickoffParts(card.data.built_at).time}. {card.data.note}
@@ -114,26 +107,18 @@ export default async function ParlaysPage({
 
       {card.data && !card.data.locked && gamesOnSlate > 0 && tickets.length === 0 && !card.error ? (
         <div className="plate px-5 py-6">
-          <p className="font-display text-3xl uppercase leading-none">Nothing cleared</p>
+          <p className="font-display text-3xl uppercase leading-none">No qualifying tickets</p>
           <p className="mt-3 max-w-xl text-sm text-mute">
             A same-game ticket needs a priced side plus a scorer or a prop in that game. This slate does not have two of those legs.
           </p>
+          <Link className="filter-link mt-3 text-gold" href={withQuery("/", { league, date: selected })}>Explore single picks →</Link>
         </div>
       ) : null}
 
       <p className="max-w-3xl text-xs leading-relaxed text-mute">
         {card.data?.disclaimer || "Research calls from the same models as the rest of the desk. Not a guarantee and not a sportsbook."}
       </p>
-    </div>
-  );
-}
-
-function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className="plate px-4 py-4">
-      <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-mute">{label}</div>
-      <div className="mt-2 truncate font-display text-4xl uppercase leading-none tracking-wide text-paper">{value}</div>
-      {hint ? <div className="mt-2 truncate font-mono text-[10px] uppercase tracking-[0.16em] text-mute">{hint}</div> : null}
+      <PublicRecord league={league} />
     </div>
   );
 }

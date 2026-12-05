@@ -12,6 +12,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from spe.market.odds import american_to_implied
+from spe.publishing.bookmark_identity import bookmark_fields, unambiguous_aliases
 from spe.shadow.atd_desk_takes import SCORE_CHANCE_FLOOR, VALUE_HAIRCUT, select_desk_takes
 
 SLATE = ZoneInfo("America/Chicago")
@@ -92,19 +93,32 @@ def desk_price_cards(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One counting prop per game, with only the fields the card renders."""
     from spe.props.game_picks import select_desk_props
 
-    return [_price_card(row) for row in select_desk_props(rows)]
+    aliases = unambiguous_aliases(rows)
+    cards = [_price_card(row) for row in select_desk_props(rows)]
+    for card in cards:
+        card["legacy_selection_ids"] = aliases.get(card.get("selection_id"), [])
+    return cards
 
 
 def _price_card(row: dict[str, Any]) -> dict[str, Any]:
     forecast = row.get("forecast") if isinstance(row.get("forecast"), dict) else {}
     return {
+        **bookmark_fields(row),
         "game_id": row.get("game_id"),
         "player_id": row.get("player_id"),
         "player_name": row.get("player_name"),
         "team": row.get("team"),
         "away_abbr": row.get("away_abbr"),
         "home_abbr": row.get("home_abbr"),
+        "away_mark": row.get("away_mark"),
+        "home_mark": row.get("home_mark"),
+        "team_mark": row.get("team_mark"),
         "market_id": row.get("market_id"),
+        "projection": row.get("projection"),
+        "projection_games": row.get("projection_games"),
+        "projection_unit": row.get("projection_unit"),
+        "projection_source": row.get("projection_source"),
+        "player_average": row.get("player_average"),
         "book_price": row.get("book_price"),
         "bookmaker": row.get("bookmaker"),
         "kickoff_utc": row.get("kickoff_utc"),
@@ -218,11 +232,37 @@ def _spread_card(row: dict[str, Any], edge: float) -> dict[str, Any]:
         "ats_line": row.get("ats_line"),
         "ats_side": row.get("ats_side"),
         "home_handicap": row.get("home_handicap"),
+        "predicted_margin": row.get("predicted_margin"),
         "pick_market": "spread",
         "ats_pick_result": result,
         "edge_points": round(edge, 1),
         "book_price": _side_price(row),
+        "pick_probability": _cover_chance(row),
     }
+
+
+def _unit_chance(raw: Any) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    chance = float(raw)
+    if chance != chance or not 0 <= chance <= 1:
+        return None
+    return chance
+
+
+def _cover_chance(row: dict[str, Any]) -> float | None:
+    """Caliber's chance this side covers. A moneyline chance is a different number."""
+    found = _unit_chance(row.get("ats_probability"))
+    if found is not None:
+        return found
+    side = row.get("ats_side")
+    if side == "home":
+        found = _unit_chance(row.get("p_home_cover"))
+    elif side == "away":
+        found = _unit_chance(row.get("p_away_cover"))
+    if found is not None:
+        return found
+    return _unit_chance(row.get("pick_probability")) or _unit_chance(row.get("p_cover"))
 
 
 def _side_price(row: dict[str, Any]) -> int | None:

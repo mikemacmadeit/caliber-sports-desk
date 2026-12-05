@@ -158,34 +158,26 @@ export function AnytimeTdBoard({
   return (
     <div className="space-y-10">
       <section className="space-y-4">
-        <div className="border-b border-white/10 pb-2">
-          <h2 className="font-display text-4xl uppercase leading-none tracking-wide">Anytime touchdown picks</h2>
-          <p className="mt-2 max-w-xl text-sm text-mute">
-              The card weighs scoring role, matchup, and price. A recommendation can also be the most likely scorer. Research picks and games without a qualifying bet are marked explicitly.
-          </p>
-        </div>
+        <p className="text-sm text-mute">Experimental scoring estimates. Research picks are not bets.</p>
         {error ? <p role="alert" className="text-heat">The replay could not refresh. Any cards shown are from the last successful load.</p> : null}
-        <p className="text-xs text-mute">Experimental forecasts. Percentages are estimates; the current selection and simulation system is still being evaluated on picks saved before kickoff.</p>
         {["stale", "stalled", "not_started"].includes(scorerStatus || "") ? <p role="status" className="text-sm text-amber-200">The scheduled update is overdue or has not completed. Check current playing status and odds.</p> : null}
         {scorerStatus === "running" ? <p role="status" className="text-sm text-mute">Saved picks are shown while the latest pregame checks update.</p> : scorerStatus === "failed" ? <p role="status" className="text-sm text-mute">The update failed. Showing the last saved picks with current availability checks.</p> : null}
-        <RecommendationResults record={decisionRecord.key === recordKey ? decisionRecord.value?.recommended_bet : undefined} />
         {deskPicks.length > 0 && deskPicks.every((row) => row.locked) ? (
           <LockedCall
             title="Touchdown picks are locked"
-            detail="The name and the price open at kickoff. Finished results stay on the season record. Subscribers see the picks now — $19.99 a month."
+            detail="The name and the price open at kickoff. Finished results stay on the season record. Subscribers see the picks now."
           />
         ) : (
           <>
             {deskPicks.some((row) => row.locked) ? (
               <LockedCall
                 title="The rest of the touchdown card is locked"
-                detail="Finished games stay on the page. Subscribers see the names that have not kicked off — $19.99 a month."
+                detail="Finished games stay on the page. Subscribers see the names that have not kicked off."
               />
             ) : null}
             <DailyTdResults rows={deskPicks.filter((row) => !row.locked)} date={date} filter={resultFilter} onFilter={setResultFilter} />
           </>
         )}
-        <DailyDecisionResults rows={deskPicks} />
         {deskPicks.length > 0 && deskPicks.every((row) => row.locked) ? null : deskPicks.length === 0 ? (
           <div className="plate px-5 py-5">
             <p className="font-display text-3xl uppercase leading-none">{scorerStatus === "running" ? "Updating touchdown picks" : "No combined pick available"}</p>
@@ -195,11 +187,20 @@ export function AnytimeTdBoard({
           </div>
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
-            {deskPicks.filter(row => !row.locked && (resultFilter === "all" || (resultFilter === "pending" ? row.result !== "scored" && row.result !== "blank" : row.result === resultFilter))).map((row) => (
+            {deskPicks.filter(row => !row.locked && (resultFilter === "all" || mainResultFilter(row) === resultFilter)).map((row) => (
               <DeskPickCard key={row.outcome_id} row={row} />
             ))}
           </div>
         )}
+        <details className="rounded-xl border border-paper/15 p-4">
+          <summary className="cursor-pointer text-sm font-semibold text-gold">Pregame records and hypothetical price returns</summary>
+          <div className="mt-4 space-y-4">
+            <RecommendationResults record={decisionRecord.key === recordKey ? decisionRecord.value?.recommended_bet : undefined} />
+            <DailyDecisionResults rows={deskPicks} />
+            <HypotheticalTdReturn rows={deskPicks} />
+            <Link href="/track-record" className="inline-flex min-h-11 items-center text-sm text-gold">Open published results →</Link>
+          </div>
+        </details>
         {unavailable.length ? <details className="text-sm text-mute"><summary>{unavailable.length} games without a current pick</summary><ul className="mt-2 space-y-1">{unavailable.map(g => <li key={g.game_id}>{g.game_id}: {g.reason}</li>)}</ul></details> : null}
       </section>
 
@@ -213,7 +214,7 @@ export function AnytimeTdBoard({
         {data?.locked && (data.rows || []).every((row) => row.locked) ? (
           <LockedCall
             title="The price board is locked"
-            detail="Every line opens at kickoff. Subscribers see the board now — $19.99 a month."
+            detail="Every line opens at kickoff. Subscribers see the board now."
           />
         ) : (
           pricesOpen ? <PropExplorer rows={(data?.rows || []).filter((row) => !row.locked)} mode="flat" /> : null
@@ -232,49 +233,57 @@ function extraResult(row: PropRow, result: string) {
   );
 }
 
+function mainResultFilter(row: PropRow): string {
+  if (row.result === "void") return "void";
+  if (["final", "post"].includes(row.game_status || "") && (row.result === "scored" || row.result === "blank")) return row.result;
+  return "pending";
+}
+
 function DailyTdResults({ rows, date, filter, onFilter }: { rows: PropRow[]; date: string; filter: string; onFilter: (value: string) => void }) {
   const finals = rows.filter(r => ["final", "post"].includes(r.game_status || ""));
-  const wins = finals.filter(r => r.result === "scored").length + finals.filter(r => extraResult(r, "scored")).length;
-  const losses = finals.filter(r => r.result === "blank").length + finals.filter(r => extraResult(r, "blank")).length;
-  const pending = rows.filter(r => r.result !== "scored" && r.result !== "blank").length;
+  const wins = finals.filter(r => r.result === "scored").length;
+  const losses = finals.filter(r => r.result === "blank").length;
+  const voids = rows.filter(r => r.result === "void").length;
+  const pending = rows.length - wins - losses - voids;
   const awaiting = rows.filter(r => r.result === "awaiting_box").length;
-  const graded = wins + losses;
-  const hit = graded ? `${((wins / graded) * 100).toFixed(1)}%` : "—";
-  const units = gradedUnits(finals);
-  const unitsText = graded ? `${units > 0 ? "+" : ""}${units.toFixed(2)}` : "—";
-  return <div className="plate space-y-3 p-4" aria-label="Daily touchdown results">
-    <p className="font-display text-2xl uppercase">{date} · Displayed selections</p>
-    <p className="text-sm text-mute">{graded ? `${graded} graded scorer selections. These outcomes are not a betting return.` : "No games graded yet."} {awaiting ? `${awaiting} final games await participation or box-score confirmation; excluded from wins and losses.` : ""} Includes any labelled past-game reruns. Original pregame records are shown separately below.</p>
-    <div className="grid grid-cols-2 gap-3 sm:max-w-md">
-      <div>
-        <p className="text-xs text-mute">Hit rate</p>
-        <p className="mt-1 font-display text-3xl">{hit}</p>
-        <p className="mt-1 text-xs text-mute">{graded ? `${wins}–${losses} graded` : "Waiting on results"}</p>
-      </div>
-      <div>
-        <p className="text-xs text-mute">Units</p>
-        <p className={`mt-1 font-mono text-3xl ${units > 0 ? "text-green-300" : units < 0 ? "text-red-300" : ""}`}>{unitsText}</p>
-        <p className="mt-1 text-xs text-mute">{graded ? "At each saved price" : "Waiting on results"}</p>
-      </div>
-    </div>
-    <div className="flex flex-wrap gap-3">
-      {[["all", `All ${rows.length}`], ["scored", `${wins} winners`], ["blank", `${losses} losers`], ["pending", `${pending} pending / ungraded`]].map(([value, label]) =>
-        <button key={value} type="button" aria-pressed={filter === value} onClick={() => onFilter(value)} className={`rounded border px-3 py-2 ${value === "scored" ? "border-green-500 text-green-300" : value === "blank" ? "border-red-500 text-red-300" : "border-white/20"} ${filter === value ? "bg-white/10" : ""}`}>{label}</button>)}
+  const alternatives = rows.filter(r => r.decision?.value_candidate && r.decision.value_candidate.player_id !== r.player_id);
+  const alternateWins = finals.filter(r => extraResult(r, "scored")).length;
+  const alternateLosses = finals.filter(r => extraResult(r, "blank")).length;
+  const alternateVoids = alternatives.filter(r => extraResult(r, "void")).length;
+  return <div className="rounded-xl border border-paper/15 p-3 text-sm" aria-label="Daily touchdown scorer results">
+    <p className="text-mute">{date} · Scorer outcomes · not a betting return; includes labelled reruns</p>
+    <p className="mt-1"><span className="font-semibold">Main selections:</span> <span className="text-green-300">{wins} scored</span> · <span className="text-red-300">{losses} no TD</span> · {pending} pending{voids ? ` · ${voids} void` : ""}</p>
+    <p className="mt-1 text-mute"><span className="font-semibold">Alternates:</span> {alternateWins} scored · {alternateLosses} no TD · {alternatives.length - alternateWins - alternateLosses - alternateVoids} pending{alternateVoids ? ` · ${alternateVoids} void` : ""}</p>
+    {awaiting ? <p className="mt-1 text-xs text-mute">{awaiting} final games await confirmed participation or box scores.</p> : null}
+    <div className="mt-2 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter main selection results">
+      {[["all", `All ${rows.length}`], ["scored", `Scored ${wins}`], ["blank", `No TD ${losses}`], ["pending", `Pending ${pending}`], ["void", `Void ${voids}`]].map(([value, label]) =>
+        <button key={value} type="button" aria-pressed={filter === value} onClick={() => onFilter(value)} className={`min-h-11 shrink-0 rounded border px-3 py-2 text-xs ${filter === value ? "border-gold bg-gold/10 text-gold" : "border-white/15 text-mute"}`}>{label}</button>)}
     </div>
   </div>;
 }
 
-function gradedUnits(finals: PropRow[]): number {
+function HypotheticalTdReturn({ rows }: { rows: PropRow[] }) {
+  const units = gradedUnits(rows.filter(row => !row.locked && ["final", "post"].includes(row.game_status || "")));
+  return <p className="text-xs text-mute">{units == null ? "No priced, graded selections." : `Displayed selections at saved prices: ${units.toFixed(2)} hypothetical units.`} One unit is the same stake on each selection. This exercise includes main selections, distinct alternates and labelled reruns with valid saved odds; it is not a verified betting return.</p>;
+}
+
+function gradedUnits(finals: PropRow[]): number | null {
   let total = 0;
+  let priced = 0;
+  const validPrice = (price: number | null | undefined): price is number => price != null && Number.isFinite(price) && Math.abs(price) >= 100;
   for (const row of finals) {
-    if (row.result === "scored" || row.result === "blank") total += stakeUnits(row.book_price, row.result === "scored");
+    if ((row.result === "scored" || row.result === "blank") && validPrice(row.book_price)) {
+      total += stakeUnits(row.book_price, row.result === "scored");
+      priced += 1;
+    }
     const alternative = row.decision?.value_candidate;
     const alternate = row.decision_results?.value_candidate?.result;
-    if (alternative && alternative.player_id !== row.player_id && (alternate === "scored" || alternate === "blank")) {
+    if (alternative && alternative.player_id !== row.player_id && (alternate === "scored" || alternate === "blank") && validPrice(alternative.american)) {
       total += stakeUnits(alternative.american, alternate === "scored");
+      priced += 1;
     }
   }
-  return Math.round(total * 10000) / 10000;
+  return priced ? Math.round(total * 10000) / 10000 : null;
 }
 
 
@@ -285,13 +294,13 @@ function DeskPickCard({ row }: { row: PropRow }) {
       <article className="plate rounded-xl border p-5">
         <p className="text-xs text-mute">{row.away_abbr} at {row.home_abbr} · {when.day}, {when.time}</p>
         <div className="mt-4">
-          <LockedCall title="This pick is locked" detail="The name and the price open at kickoff. Subscribers see them now — $19.99 a month." />
+          <LockedCall title="This pick is locked" detail="The name and the price open at kickoff. Subscribers see them now." />
         </div>
       </article>
     );
   }
   const when = kickoffParts(row.kickoff_utc);
-  const club = presentTeam({ abbreviation: row.team, mark: row.team_mark });
+  const club = presentTeam({ abbreviation: row.team, mark: row.team_mark, league: row.league_id });
   const chance = row.forecast.p_estimate;
   const won = row.result === "scored", lost = row.result === "blank";
   const report = row.desk_analysis?.scouting_report;
@@ -302,23 +311,23 @@ function DeskPickCard({ row }: { row: PropRow }) {
     ? decision.recommended_bet ? "Recommended bet" : decision.research_candidate ? "Research pick" : "Scorer forecast"
     : report?.customer?.label || "Our touchdown pick";
   const risk = report?.customer?.main_risk || selected?.main_risk || report?.customer?.caution;
-  const resultLabel = won ? (["final", "post"].includes(row.game_status || "") ? "Touchdown - win" : "Touchdown scored · awaiting final confirmation") : lost ? "No touchdown - loss" : row.result === "void" ? "Void — excluded from wins and losses" : row.result === "awaiting_box" ? "Game finished - waiting for the player result" : row.game_status === "in_progress" ? "In progress" : null;
-  return <article className={`relative rounded-xl border p-5 ${won ? "border-green-500 bg-green-950/50" : lost ? "border-red-500 bg-red-950/50" : "plate"}`}>
+  const resultLabel = won ? (["final", "post"].includes(row.game_status || "") ? "Win · touchdown" : "Touchdown scored · awaiting final confirmation") : lost ? "Loss · no touchdown" : row.result === "void" ? "Void — excluded from wins and losses" : row.result === "awaiting_box" ? "Game finished - waiting for the player result" : row.game_status === "in_progress" ? "In progress" : null;
+  return <article className={`pick-card relative rounded-xl border p-4 sm:p-5 ${won ? "border-green-500 bg-green-950/50" : lost ? "border-red-500 bg-red-950/50" : "plate"}`}>
     {won || lost ? <span aria-label={won ? "Win" : "Loss"} className={`absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-xl font-bold ${won ? "bg-green-500 text-black" : "bg-red-500 text-white"}`}>{won ? "\u2713" : "\u2715"}</span> : null}
     <p className="pr-8 text-xs text-mute">{row.league_id === "fbs" ? "College football" : "NFL"} · {row.away_abbr} at {row.home_abbr} · {when.day}, {when.time}</p>
     <div className="mt-4 flex items-center gap-3">
       <TeamMark team={club} size="sm" />
-      <div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-wide text-gold">{label}</p>
+      <div className="min-w-0"><p className="text-xs font-semibold text-gold">Main selection · {label}</p>
         <Link href={`/games/${row.game_id}`} className="font-display text-3xl leading-tight hover:text-gold">{row.locked ? "Pregame pick locked" : row.player_name}</Link>
         {!row.locked ? <p className="mt-1 text-xs text-mute">{({QB:"Quarterback",RB:"Running back",FB:"Fullback",WR:"Wide receiver",TE:"Tight end"} as Record<string,string>)[row.position || ""] || row.position} · {row.team}</p> : null}
       </div>
     </div>
+    {row.retrospective !== false && !row.locked ? <p className="mt-2 rounded border border-paper/20 px-2 py-1 text-xs text-paper/80">Historical replay · not an original pregame pick</p> : null}
     <div className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-black/15 p-3">
       <div><p className="text-xs text-mute">Estimated chance to score</p><p className="mt-1 font-display text-3xl text-gold">{chance == null ? "—" : pct(chance, 0)}</p></div>
       <div><p className="text-xs text-mute">Saved odds</p><p className="mt-1 font-mono text-2xl">{american(row.book_price)}</p></div>
     </div>
     {resultLabel || row.final_score ? <p className={`mt-3 text-sm font-semibold ${won ? "text-green-300" : lost ? "text-red-300" : "text-mute"}`}>{resultLabel}{row.final_score ? `${resultLabel ? " · " : ""}Final ${row.final_score}` : ""}</p> : null}
-    {row.retrospective !== false && !row.locked ? <p className="mt-1 text-xs text-mute">Past-game rerun · not an original pregame pick</p> : null}
     {row.locked ? <p className="mt-4 text-sm text-mute">Sign in with a subscription to see the pick and explanation.</p> : <>
       {row.selection_readiness?.status === "provisional" ? <p className="mt-3 text-xs text-amber-200">{row.retrospective === false ? "Check playing status and role before kickoff." : "Playing status or role was not fully confirmed when this pick was made."}</p> : null}
       {currentPolicy && !decision.recommended_bet ? <p className="mt-3 text-sm text-amber-200">No qualifying bet. {decision.no_bet_reason || "The current evidence and price have not cleared every recommendation check."}</p> : null}
@@ -329,12 +338,12 @@ function DeskPickCard({ row }: { row: PropRow }) {
       {risk ? <p className="mt-3 text-xs text-amber-200">Main risk: {risk}</p> : null}
       <p className="mt-2 text-xs text-mute">Saved at {row.bookmaker || "unknown sportsbook"}{row.source_timestamp ? ` · checked ${kickoffParts(row.source_timestamp).day}, ${kickoffParts(row.source_timestamp).time}` : " · check time unavailable"}. Confirm current odds before using this pick.</p>
       <PriceNote candidate={selected} />
-      {currentPolicy && decision.most_likely && decision.most_likely.player_id !== row.player_id ? <div className="mt-4 rounded border border-paper/15 p-3 text-sm">
-        <p className="font-semibold">Most likely scorer: {decision.most_likely.name}</p>
+      {currentPolicy && decision.most_likely && decision.most_likely.player_id !== row.player_id ? <details className="mt-3 text-sm">
+        <summary className="cursor-pointer text-mute">Most likely scorer: {decision.most_likely.name}</summary>
         <p className="mt-1 text-xs text-mute">{pct(decision.most_likely.probability, 0)} chance · {american(decision.most_likely.american)} saved odds. This forecast is separate from the betting recommendation.</p>
         {decision.most_likely_comparison?.text ? <p className="mt-2 text-xs text-paper/80">{decision.most_likely_comparison.text}</p> : null}
-      </div> : currentPolicy && decision.most_likely?.player_id === row.player_id && (decision.research_candidate || decision.recommended_bet) ? <p className="mt-3 text-xs text-mute">This player is also the most likely scorer in the saved forecast.</p> : null}
-      {row.decision ? <PriceDecision row={row} /> : null}
+      </details> : currentPolicy && decision.most_likely?.player_id === row.player_id && (decision.research_candidate || decision.recommended_bet) ? <p className="mt-3 text-xs text-mute">This player is also the most likely scorer in the saved forecast.</p> : null}
+      {row.decision ? <PriceDecision row={row} /> : <p className="mt-4 border-t border-paper/15 pt-3 text-sm text-mute">Alternate unavailable. No second selection was saved.</p>}
       <PickAnalysis row={row} />
     </>}
   </article>;
@@ -362,7 +371,7 @@ function PickAnalysis({ row }: { row: PropRow }) {
   }, [open, retry, snapshot]);
   const report = detail?.desk_analysis?.scouting_report;
   return <details className="mt-4 border-t border-paper/15 pt-3" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer text-sm font-semibold text-gold">More analysis</summary>
+    <summary className="cursor-pointer text-sm font-semibold text-gold">Evidence, comparisons and sources</summary>
     {open && !detail ? error ? <p role="alert" className="mt-3 text-sm">Analysis unavailable or this selection has changed. <button className="underline" onClick={() => setRetry(n => n + 1)}>Retry</button></p> : <p role="status" className="mt-3 text-sm text-mute">Loading analysis…</p> : null}
     {open && detail ? <div className="mt-4 space-y-5">
       {report?.customer ? <CustomerDetails copy={report.customer} name={detail.player_name} /> : null}
@@ -456,15 +465,15 @@ function RecommendationResults({ record }: { record?: TdDecisionRecord }) {
   if (!record) return null;
   const units = record.hypothetical_unit_profit;
   const signedUnits = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}u`;
-  return <section aria-label="Qualified recommendation returns" className="rounded border border-paper/20 p-4">
-    <h3 className="font-semibold">Qualified recommendation record</h3>
+  return <section aria-label="Qualified pregame recommendation record" className="rounded border border-paper/20 p-4">
+    <h3 className="font-semibold">Qualified pregame recommendations · hypothetical returns</h3>
     <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-      <div><p className="text-xs text-mute">Net units</p><p className="mt-1 font-mono">{units == null ? "—" : signedUnits(units)}</p></div>
+      <div><p className="text-xs text-mute">Hypothetical net units</p><p className="mt-1 font-mono">{units == null ? "—" : signedUnits(units)}</p></div>
       <div><p className="text-xs text-mute">Return on stake</p><p className="mt-1 font-mono">{record.roi == null ? "—" : `${(record.roi * 100).toFixed(1)}%`}</p></div>
       <div><p className="text-xs text-mute">Settled stake</p><p className="mt-1 font-mono">{record.total_staked == null ? "—" : `${record.total_staked.toFixed(0)}u`}</p></div>
       <div><p className="text-xs text-mute">Maximum drawdown</p><p className="mt-1 font-mono">{record.max_drawdown == null ? "—" : `${record.max_drawdown.toFixed(2)}u`}</p></div>
     </div>
-    <p className="mt-3 text-xs text-mute">{record.wins} wins · {record.losses} losses · {record.pending} pending. One unit risked at each qualified pregame recommendation's saved price. Research picks, scorer forecasts, and past-game reruns are excluded.</p>
+    <p className="mt-3 text-xs text-mute">{record.wins} wins · {record.losses} losses · {record.pending} pending. Hypothetical calculation with one unit (an equal stake) risked at each qualified pregame recommendation's saved price. This is not a verified betting return. Research picks, scorer forecasts, and past-game reruns are excluded.</p>
   </section>;
 }
 
@@ -473,17 +482,17 @@ function PriceDecision({ row }: { row: PropRow }) {
   if (!d || row.locked) return null;
   const value = d.value_candidate;
   const settled = row.decision_results?.value_candidate?.result;
-  return <section aria-label="Scorer and price decision" className="mt-4 border-t border-paper/15 pt-4 text-sm">
+  return <section aria-label="Alternate selection" className="mt-4 border-t border-paper/15 pt-4 text-sm">
       {value && value.player_id !== row.player_id ? <div className={`relative rounded-lg p-3 ${settled === 'scored' ? 'border border-green-500 bg-green-950/40' : settled === 'blank' ? 'border border-red-500 bg-red-950/40' : 'bg-black/15'}`}>
         {settled === 'scored' || settled === 'blank' ? <span aria-label={settled === 'scored' ? 'Win' : 'Loss'} className={`absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full text-xl font-bold ${settled === 'scored' ? 'bg-green-500 text-black' : 'bg-red-500 text-white'}`}>{settled === 'scored' ? '\u2713' : '\u2715'}</span> : null}
-        <p className="text-xs font-semibold uppercase tracking-wide text-gold">{hasRecommendationLanes(d) ? "Research alternative" : "Alternate pick"}</p>
-        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 pr-8"><p className="font-display text-2xl">{value.name}</p><p className="text-xs text-mute">{pct(value.probability, 0)} chance · <span className="font-mono text-paper">{american(value.american)}</span> saved odds</p></div>
+        <p className="text-xs font-semibold uppercase tracking-wide text-gold">{hasRecommendationLanes(d) ? "Alternate · research only" : "Alternate pick"}</p>
+        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 pr-8"><p className="font-display text-2xl">{value.name}</p><p className="text-xs text-mute">{pct(value.probability, 0)} estimated chance · <span className="font-mono text-paper">{american(value.american)}</span> saved odds</p></div>
         <DecisionResult result={settled} />
         {value.customer ? <PickHighlights copy={value.customer} /> : <p className="mt-2 text-xs text-mute">Detailed reasoning was not saved with this pick.</p>}
         {hasRecommendationLanes(d) ? <ResearchStatus candidate={value} /> : null}
         {value.customer?.caution?.includes("before kickoff") || value.cautions?.some(c => /injury designation|playing status/i.test(c)) ? <p className="mt-2 text-xs text-amber-200">Check playing status before kickoff.</p> : null}
         <PriceNote candidate={value} />
-      </div> : <p className="text-xs text-mute">{d.alternative_status === "withheld_availability" || d.alternative_status === "availability_update_pending" ? "Alternate is being updated after a playing-status change." : d.alternative_status === "no_supported_alternative" ? (d.alternative_note || "No second researched choice passed the available evidence and price checks.") : "A second eligible scorer is not available yet."}</p>}
+      </div> : <p className="text-sm text-mute"><span className="font-semibold">Alternate unavailable. </span>{d.alternative_status === "withheld_availability" || d.alternative_status === "availability_update_pending" ? "Alternate is being updated after a playing-status change." : d.alternative_status === "no_supported_alternative" ? (d.alternative_note || "No second researched choice passed the available evidence and price checks.") : "A second eligible scorer is not available yet."}</p>}
   </section>;
 }
 
@@ -503,7 +512,7 @@ function DecisionResult({ result }: { result?: string }) {
   if (result === "void") return <p className="mt-1 text-xs text-mute">Void — excluded from the record</p>;
   if (result === "awaiting_box") return <p className="mt-1 text-xs text-mute">Waiting for confirmed participation</p>;
   if (result !== "scored" && result !== "blank") return null;
-  return <p className={`mt-1 text-xs font-semibold ${result === "scored" ? "text-green-300" : "text-red-300"}`}>{result === "scored" ? "✓ Touchdown" : "✕ No touchdown"}</p>;
+  return <p className={`mt-1 text-xs font-semibold ${result === "scored" ? "text-green-300" : "text-red-300"}`}>{result === "scored" ? "✓ Win · touchdown" : "✕ Loss · no touchdown"}</p>;
 }
 
 function ScoringCase({ row }: { row: PropRow }) {
@@ -547,7 +556,7 @@ function ScoringCase({ row }: { row: PropRow }) {
               <caption className="sr-only">Other eligible scorers from the same prediction</caption>
               <thead className="text-mute"><tr><th scope="col" className="py-2">Player</th><th scope="col">Chance</th><th scope="col">Odds</th><th scope="col">Team points</th></tr></thead>
               <tbody>{report.alternatives.map(p => <tr key={p.player_id} className="border-t border-paper/10">
-                <th scope="row" className="py-2 pr-2 font-normal">{p.name} · {p.team}<span className="mt-1 block text-[10px] text-mute">{p.role}</span>{p.policy_excluded ? <span className="mt-1 block text-[10px] text-amber-300">Excluded by team-total preference</span> : null}</th>
+                <th scope="row" className="py-2 pr-2 font-normal">{p.name} · {p.team}<span className="mt-1 block text-xs text-mute">{p.role}</span>{p.policy_excluded ? <span className="mt-1 block text-xs text-amber-300">Excluded by team-total preference</span> : null}</th>
                 <td>{pct(p.probability, 0)}</td><td>{american(p.price.american)}</td><td>{p.team_implied_points?.toFixed(1) ?? "Unknown"}</td>
               </tr>)}</tbody>
             </table>

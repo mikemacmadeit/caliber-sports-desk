@@ -1,4 +1,4 @@
-"""Sign up, log in, and the $19.99 Stripe subscription."""
+"""Sign up, log in, and Stripe membership billing."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ from app.billing import (
     construct_event,
     create_checkout,
     create_portal,
+    membership_price,
 )
 from app.deps import db_session
 
@@ -240,6 +241,14 @@ def delete_account(body: DeleteAccount, request: Request, session: Session = Dep
     response = JSONResponse({"ok": True})
     response.delete_cookie(COOKIE, path="/")
     return response
+
+
+@router.get("/v1/billing/price")
+def price() -> dict:
+    try:
+        return {"price": membership_price()}
+    except BillingError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
 
 
 @router.post("/v1/billing/checkout")

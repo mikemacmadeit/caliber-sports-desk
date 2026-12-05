@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { GradedScore } from "@/components/GradedScore";
-import { american, kickoffParts, marketLabel, pct } from "@/lib/format";
+import { kickoffParts, marketLabel } from "@/lib/format";
+import { PlayFigures } from "@/components/PlayFigures";
 import { gradedStake } from "@/lib/stake";
 
 export type QualifiedSpread = {
@@ -16,6 +17,7 @@ export type QualifiedSpread = {
   ats_pick_result?: "correct" | "miss" | "push" | string | null;
   edge_points?: number | null;
   book_price?: number | null;
+  pick_probability?: number | null;
 };
 
 export type QualifiedPrice = {
@@ -37,9 +39,11 @@ export type QualifiedPrice = {
 export function QualifiedBoard({
   spreads,
   prices,
+  date,
 }: {
   spreads: QualifiedSpread[];
   prices: QualifiedPrice[];
+  date?: string;
 }) {
   const cards = [
     ...spreads.map((row) => tone(row.ats_pick_result)),
@@ -52,19 +56,18 @@ export function QualifiedBoard({
   const pending = cards.length - wins - losses - pushes - voids;
   const parts = [`${wins} wins`, `${losses} losses`, `${pending} pending`];
   if (pushes) parts.push(`${pushes} pushes`);
-  if (voids) parts.push(`${voids} didn't play`);
+  if (voids) parts.push(`${voids} void`);
   const stake = gradedStake([
     ...spreads.map((row) => ({ result: row.ats_pick_result, price: row.book_price })),
     ...prices.map((row) => ({ result: row.result, price: row.book_price })),
   ]);
 
   return (
-    <div className="space-y-8">
-      <GradedScore wins={stake.wins} losses={stake.losses} units={stake.units} />
-      <p className="text-sm text-mute">Today · {parts.join(" · ")}</p>
+    <div className="space-y-4">
+      <p className="text-sm text-mute">{date || "Selected day"} · {parts.join(" · ")}</p>
       {spreads.length > 0 ? (
         <section className="space-y-3">
-          <h2 className="font-display text-3xl uppercase leading-none tracking-wide">Spreads</h2>
+          <h2 className="font-display text-3xl uppercase leading-none tracking-wide">Published spreads</h2>
           <div className="grid gap-3 md:grid-cols-2">
             {spreads.map((row) => (
               <SpreadCard key={row.game_id} row={row} />
@@ -74,7 +77,7 @@ export function QualifiedBoard({
       ) : null}
       {prices.length > 0 ? (
         <section className="space-y-3">
-          <h2 className="font-display text-3xl uppercase leading-none tracking-wide">Player props</h2>
+          <h2 className="font-display text-3xl uppercase leading-none tracking-wide">Published player props</h2>
           <div className="grid gap-3 md:grid-cols-2">
             {prices.map((row) => (
               <PriceCard key={`${row.game_id}-${row.market_id}-${row.player_name}-${row.pick}`} row={row} />
@@ -82,6 +85,7 @@ export function QualifiedBoard({
           </div>
         </section>
       ) : null}
+      <details className="rounded-xl border border-white/15 p-3"><summary className="cursor-pointer text-sm text-mute">Daily return at saved prices · one unit risked per pick</summary><div className="mt-3"><GradedScore wins={stake.wins} losses={stake.losses} units={stake.units} /></div></details>
     </div>
   );
 }
@@ -92,11 +96,12 @@ function SpreadCard({ row }: { row: QualifiedSpread }) {
   return (
     <Link href={`/games/${row.game_id}`} className={boxClass(mark)}>
       <GradeBadge mark={mark} />
-      <p className={`font-mono text-[10px] uppercase tracking-[0.16em] text-mute ${mark ? "pr-9" : ""}`}>
+      <p className={`font-mono text-xs uppercase tracking-wide text-mute ${mark ? "pr-9" : ""}`}>
         Spread{row.league_id ? ` · ${row.league_id}` : ""}
         {row.edge_points != null ? ` · ${row.edge_points} pt edge` : ""}
       </p>
       <p className="mt-2 font-display text-3xl uppercase leading-none tracking-wide">{row.ats_pick_label}</p>
+      <div className="mt-3"><PlayFigures price={row.book_price} chance={row.pick_probability} /></div>
       <p className="mt-2 text-sm text-paper/70">
         {row.away_team} at {row.home_team}
         {final ? ` · Final ${row.away_score}–${row.home_score}` : ""}
@@ -113,17 +118,15 @@ function PriceCard({ row }: { row: QualifiedPrice }) {
   return (
     <Link href={`/games/${row.game_id}`} className={boxClass(mark)}>
       <GradeBadge mark={mark} />
-      <p className={`font-mono text-[10px] uppercase tracking-[0.16em] text-mute ${mark ? "pr-9" : ""}`}>
+      <p className={`font-mono text-xs uppercase tracking-wide text-mute ${mark ? "pr-9" : ""}`}>
         {marketLabel(row.market_id || "")}
         {row.away_abbr && row.home_abbr ? ` · ${row.away_abbr} at ${row.home_abbr}` : ""}
         {when ? ` · ${when.time}` : ""}
       </p>
       <p className="mt-2 font-display text-3xl uppercase leading-none tracking-wide">{row.player_name}</p>
       <p className="mt-2 text-sm text-paper/80">{row.pick}</p>
-      <p className="mt-3 text-sm text-gold">
-        {row.bookmaker || "Posted price"} · {american(row.book_price)}
-        {chance == null ? "" : ` · ${pct(chance, 0)}`}
-      </p>
+      <div className="mt-3"><PlayFigures price={row.book_price} chance={chance} /></div>
+      <p className="mt-2 text-xs text-mute">Saved at {row.bookmaker || "unknown sportsbook"}</p>
       <p className={resultClass(mark)}>
         {resultLabel(mark, row.game_status, row.result)}
         {row.result === "void" ? "" : actualText(row)}
@@ -148,18 +151,18 @@ function actualText(row: QualifiedPrice) {
 }
 
 function resultLabel(mark: "win" | "loss" | "push" | null, status?: string | null, result?: string | null) {
-  if (result === "void") return "Didn't play";
-  if (mark === "win") return "Correct";
-  if (mark === "loss") return "Wrong";
+  if (result === "void") return "Void · did not play";
+  if (mark === "win") return "Win";
+  if (mark === "loss") return "Loss";
   if (mark === "push") return "Push";
   if (status === "final") return "Final — waiting on the stat";
   if (status === "in_progress") return "In progress";
-  return "Result pending";
+  return "Pending";
 }
 
 function boxClass(mark: "win" | "loss" | "push" | null) {
   const color = mark === "win" ? "border-green-500 bg-green-950/50" : mark === "loss" ? "border-red-500 bg-red-950/50" : "plate";
-  return `relative block rounded-xl border px-4 py-4 ${color}`;
+  return `pick-card relative block rounded-xl border px-4 py-4 ${color}`;
 }
 
 function resultClass(mark: "win" | "loss" | "push" | null) {

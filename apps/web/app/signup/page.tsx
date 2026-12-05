@@ -1,17 +1,20 @@
 import { AuthForm } from "@/components/AuthForm";
 import { PageHeader } from "@/components/PageHeader";
+import { MembershipPrice } from "@/components/MembershipPrice";
 
-export const metadata = { title: "Subscribe — Caliber" };
+export const metadata = { title: "Create account - Caliber" };
 
 export default function SignupPage() {
   return (
-    <div className="space-y-8">
-      <PageHeader
-        kicker="$19.99 a month"
-        title="Subscribe"
-        lede="The record is already on the desk, wins and losses included. A subscription opens the next call before kickoff — the side, the prop, and the ticket. $19.99 a month. Cancel any time."
-      />
+    <div className="mx-auto w-full max-w-md space-y-6">
+      <PageHeader kicker="Account - Step 1 of 3" title="Create account" lede="Create your login, verify your email, then choose a membership." />
+      <ol className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-mute" aria-label="Membership setup">
+        <li aria-current="step" className="text-gold">1. Create account</li>
+        <li>2. Verify email</li>
+        <li>3. Choose membership</li>
+      </ol>
       <AuthForm mode="signup" />
+      <MembershipPrice />
     </div>
   );
 }

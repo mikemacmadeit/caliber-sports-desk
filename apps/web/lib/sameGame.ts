@@ -1,13 +1,15 @@
 import type { AtsRow } from "@/components/AtsBoard";
 import type { ParlayTicket, PropPick, SlateGame } from "@/lib/api";
-import { spreadLineText } from "@/lib/calls";
 import { kickoffDate } from "@/lib/format";
 import type { TeamMarkInfo } from "@/lib/teams";
 
 const ABBR_CANON: Record<string, string> = { LA: "LAR", WSH: "WAS", JAC: "JAX" };
+const PLACEHOLDER = new Set(["", "tbd", "tba", "unknown"]);
 
+/** A club name with punctuation removed. TBD is a placeholder, not a club. */
 function club(value: string | null | undefined): string {
-  return (value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const token = (value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return PLACEHOLDER.has(token) ? "" : token;
 }
 
 function gamesPlayed(record: string | null | undefined): number {
@@ -17,6 +19,7 @@ function gamesPlayed(record: string | null | undefined): number {
   return parts.reduce((sum, part) => sum + part, 0);
 }
 
+/** Null when either club is still a placeholder, so unrelated TBD games never merge. */
 function matchupKey(league: string, kickoff: string, home: string, away: string): string | null {
   const left = club(home);
   const right = club(away);
@@ -62,7 +65,6 @@ function preferAts(cluster: AtsRow[]): AtsRow {
     kept.home_abbr = betterAbbr(kept.home_abbr, other.home_abbr);
     kept.away_abbr = betterAbbr(kept.away_abbr, other.away_abbr);
   }
-  takeHalfPoint(kept, halfPointQuote(cluster));
   kept.home_abbr = canonAbbr(kept.home_abbr);
   kept.away_abbr = canonAbbr(kept.away_abbr);
   return kept;
@@ -73,45 +75,6 @@ function rankAts(row: AtsRow & { sample_size?: number | null }): number {
   const sample = typeof row.sample_size === "number" ? row.sample_size : 0;
   const provider = row.game_id.startsWith("nfl:") ? 2 : row.game_id.startsWith("espn:") ? 1 : 0;
   return games * 100 + sample + provider;
-}
-
-/** A half point next to a whole number is the quote. +2.5 stays; +2 does not replace it. */
-function halfPointQuote(cluster: AtsRow[]): AtsRow | null {
-  const numbered = cluster.filter((row) => row.home_handicap != null && !Number.isNaN(row.home_handicap));
-  for (const row of numbered) {
-    const handicap = row.home_handicap as number;
-    if (!isHalf(handicap)) continue;
-    if (numbered.some((other) => other !== row && isWhole(other.home_handicap as number) && Math.abs((other.home_handicap as number) - handicap) === 0.5)) {
-      return row;
-    }
-  }
-  return null;
-}
-
-function takeHalfPoint(kept: AtsRow, quote: AtsRow | null) {
-  if (!quote || quote.home_handicap == null || quote.home_handicap === kept.home_handicap) return;
-  const handicap = quote.home_handicap;
-  kept.home_handicap = handicap;
-  if (quote.home_spread_price != null) kept.home_spread_price = quote.home_spread_price;
-  if (quote.away_spread_price != null) kept.away_spread_price = quote.away_spread_price;
-  if (quote.sportsbook) kept.sportsbook = quote.sportsbook;
-  const side = kept.ats_side === "home" || kept.ats_side === "away" ? kept.ats_side : null;
-  if (!side) return;
-  const line = side === "home" ? handicap : -handicap;
-  kept.ats_line = line;
-  const text = spreadLineText(line);
-  if (kept.ats_team && text) kept.ats_pick_label = `${kept.ats_team} ${text}`;
-  if (kept.pick_market === "spread" && (kept.favored_side === "home" || kept.favored_side === "away")) {
-    kept.pick_line = kept.favored_side === "home" ? handicap : -handicap;
-  }
-}
-
-function isHalf(value: number): boolean {
-  return Math.abs(Math.abs(value) % 1 - 0.5) < 1e-6;
-}
-
-function isWhole(value: number): boolean {
-  return Math.abs(value - Math.round(value)) < 1e-6;
 }
 
 function betterAbbr(current: string | null | undefined, other: string | null | undefined): string | null | undefined {

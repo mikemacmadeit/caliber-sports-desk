@@ -8,5 +8,5 @@ export async function GET(request: Request) {
   if (!/^\d{4}$/.test(year)) return Response.json({ error: "That year is not on the record." }, { status: 400 });
   const record = await fullYear(league, year);
   if (!record) return Response.json({ error: "The year total is temporarily unavailable." }, { status: 503 });
-  return Response.json(record);
+  return Response.json(record, { headers: { "Cache-Control": "private, no-store", "Vary": "Cookie" } });
 }

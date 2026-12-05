@@ -55,23 +55,33 @@ export function LedgerRecord({
   const archived = card?.record_status === "archived_unverified";
   return (
     <>
-      {year ? <YearTotal year={year} /> : null}
-      <LedgerCalendar month={month} selected={selected} units={units} records={records} league={league} />
+      <form action="/track-record" className="flex flex-wrap items-end gap-3" aria-label="Choose results date">
+        <input type="hidden" name="league" value={league} />
+        <label className="min-w-0 flex-1 text-sm sm:flex-none">Results date
+          <input className="field-input mt-1 w-full sm:w-48" type="date" name="date" defaultValue={selected} key={selected} required />
+        </label>
+        <button className="btn-primary" type="submit">View results</button>
+      </form>
+      <details className="plate p-4" open={month !== selected.slice(0, 7)}>
+        <summary className="min-h-11 cursor-pointer content-center text-sm text-gold">Browse the monthly calendar</summary>
+        <LedgerCalendar month={month} selected={selected} units={units} records={records} league={league} />
+      </details>
       {card?.locked ? (
         <LockedCall
           title="Open calls are locked"
-          detail="Finished results stay on the record. Subscribers see a call before kickoff — $19.99 a month."
+          detail="Finished results stay on the record. Subscribers see a call before kickoff."
         />
       ) : null}
       {archived ? <p role="status" className="text-sm text-gold">Historical archive: pregame publication is unverified. These results are excluded from the verified record and returns.</p> : card?.note ? <p role="status" className="text-sm text-gold">{card.note}</p> : null}
       {card ? (
-        <LedgerDay title={archived ? `${title} · Unverified archive` : title} rows={archived ? (card.rows ?? []).map(row => ({ ...row, units: null })) : card.rows ?? []} />
+        <LedgerDay title={title} rows={archived ? (card.rows ?? []).map(row => ({ ...row, units: null })) : card.rows ?? []} />
       ) : (
         <p role="alert">The record is temporarily unavailable. Results have not been replaced with zeros.</p>
       )}
       <p className="max-w-3xl text-xs leading-relaxed text-mute">
         {card?.disclaimer || "Research results, not proof of future returns. A missing stat stays pending."}
       </p>
+      {year ? <YearTotal year={year} /> : null}
     </>
   );
 }
@@ -81,14 +91,12 @@ function YearTotal({ year }: { year: YearRecord }) {
   const hit = graded ? year.win / graded : null;
   const open = year.pending ? `${year.pending} still open` : year.push ? (year.push === 1 ? "1 push" : `${year.push} pushes`) : "Graded";
   return (
-    <section className="plate p-4 sm:p-5" aria-label={`${year.year} record`}>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h2 className="font-display text-3xl uppercase leading-none tracking-wide">{year.year}</h2>
-        <p className="font-mono text-xs uppercase tracking-[0.16em] text-mute">
-          {year.days} {year.days === 1 ? "day" : "days"} · spreads, moneylines, touchdowns, and props
-        </p>
-      </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-4">
+    <details className="plate p-4 sm:p-5" aria-label={`${year.year} record`}>
+      <summary className="min-h-11 cursor-pointer content-center text-sm">
+        <span className="font-semibold">{year.year} season record</span>
+        <span className="ml-3 text-mute">{year.win}–{year.loss}{year.priced ? ` · ${signed(year.units)} units` : ""} · Details</span>
+      </summary>
+      <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
         <YearTile label="Record" value={`${year.win}–${year.loss}`} hint={open} />
         <YearTile label="Hit rate" value={hit == null ? "—" : `${(hit * 100).toFixed(1)}%`} hint={`${graded} graded`} />
         <YearTile
@@ -100,7 +108,7 @@ function YearTotal({ year }: { year: YearRecord }) {
         <YearTile label="Days" value={String(year.days)} hint="Saved on the record" />
       </div>
       <YearMarkets year={year} />
-    </section>
+    </details>
   );
 }
 

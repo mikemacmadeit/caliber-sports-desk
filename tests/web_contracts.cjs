@@ -11,7 +11,7 @@ const root = path.resolve(__dirname, '../apps/web');
 
 function moduleAt(file, overrides = {}, globals = {}) {
   const output = ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX }
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true }
   }).outputText;
   const exports = {};
   const localRequire = name => {
@@ -256,7 +256,79 @@ test('historical archive display strips any bundled units and identifies unverif
     card:{record_status:'archived_unverified',rows:[{result:'win',units:12}]}}));
   assert.ok(html.includes('excluded from the verified record and returns'));
   assert.equal(displayed.rows[0].units,null);
-  assert.ok(displayed.title.includes('Unverified archive'));
+  assert.match(html, /role="status"[^>]*>Historical archive: pregame publication is unverified/);
+  assert.equal(displayed.title, 'Historic day');
+});
+
+test('a play sentence names the book chance and Caliber chance', () => {
+  const { playSentence, matchGrade, profitDollars, slipId, spreadChance, slipShouldLead } = moduleAt('lib/playSentence.ts');
+  assert.equal(spreadChance(null, 0.57, 0.62), 0.57);
+  assert.equal(slipShouldLead(['pending', 'win']), true);
+  assert.equal(slipShouldLead(['pending']), false);
+  assert.equal(matchGrade(
+    { game_id: 'g', player: 'Walker', pick: 'Walker anytime touchdown' },
+    { touchdowns: [{ game_id: 'g', player_name: 'Walker', result: 'scored' }] },
+  ), 'win');
+  assert.equal(playSentence('Rams +1.5', -110, 0.55), 'Rams +1.5. The book has this around 52%. Caliber has it at 55%.');
+  assert.equal(playSentence('Walker anytime touchdown', 140, 0.48), 'Walker anytime touchdown. The book has this around 42%. Caliber has it at 48%.');
+  const grade = matchGrade(
+    { game_id: 'g', player: 'Walker', pick: 'Anytime TD' },
+    { prices: [{ game_id: 'g', player_name: 'Walker', pick: 'Anytime TD', result: 'win' }] },
+  );
+  assert.equal(grade, 'win');
+  assert.equal(profitDollars(10, 140, 'win'), 14);
+  assert.equal(profitDollars(10, -110, 'loss'), -10);
+  assert.equal(slipId('nfl:2026_13_KC_LA|spread|Rams +1.5'), slipId('nfl:2026_13_KC_LA|spread|Rams +1.5'));
+  assert.equal(slipId('one').length, 24);
+});
+
+test('results day keeps moneyline picks beside the spread', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../apps/web/lib/ledgerMarks.ts'), 'utf8');
+  assert.match(source, /market_id: "moneyline"/);
+  assert.match(source, /function moneylineLine/);
+  assert.match(source, /withMoneylinePrices/);
+});
+
+test('the line under the numbers is one football fact', () => {
+  const { spreadFact, propFact, scoreFact, playHref, cleanPlayQuery, firstSentence } = moduleAt('lib/playFact.ts');
+  assert.equal(
+    spreadFact({ ats_team: 'Carolina Panthers', ats_side: 'home', ats_line: -2.5, predicted_margin: 4.84 }),
+    'Caliber has Carolina Panthers winning by 4.8. The book has them laying 2.5.',
+  );
+  assert.equal(
+    spreadFact({ ats_team: 'Los Angeles Rams', ats_side: 'home', ats_line: 1, predicted_margin: -0.5 }),
+    'Caliber has Los Angeles Rams losing by 0.5. The book has them getting 1.',
+  );
+  assert.equal(
+    spreadFact({ ats_team: 'Baltimore Ravens', ats_side: 'away', ats_line: 2.5, predicted_margin: -4.8 }),
+    'Caliber has Baltimore Ravens winning by 4.8. The book has them getting 2.5.',
+  );
+  assert.equal(spreadFact({ ats_team: 'X', ats_side: 'home', ats_line: -3 }), null);
+  assert.equal(
+    propFact({ projection: 58.3, projection_games: 6, projection_unit: 'receiving yards', projection_source: 'recent', line: 48.5 }),
+    'Projects for 58.3 receiving yards over his last 6 games. The line is 48.5.',
+  );
+  assert.equal(propFact({ player_average: 2, market_id: 'receptions', line: 1.5 }), 'Averages 2 receptions. The line is 1.5.');
+  assert.equal(propFact({ projection: 3, market_id: 'receptions' }), null);
+  assert.equal(
+    scoreFact({ desk_analysis: { scouting_report: { customer: { why: 'We project about 15 carries for Emmett Johnson and 4 passes thrown his way. More text.' } } } }),
+    'We project about 15 carries for Emmett Johnson and 4 passes thrown his way.',
+  );
+  assert.equal(firstSentence('  '), null);
+  assert.equal(playHref('nfl:g', { kind: 'prop', date: '2026-11-22', player: 'nfl:00-1', market: 'receptions' }),
+    '/games/nfl%3Ag?play=prop&date=2026-11-22&player=nfl%3A00-1&market=receptions');
+  assert.equal(cleanPlayQuery({ play: 'prop', date: '2026-11-22', player: 'nfl:00-1', market: 'receptions' }).market, 'receptions');
+  assert.equal(cleanPlayQuery({ play: 'prop', date: '2026-11-22', player: '<script>', market: 'receptions' }), null);
+  assert.equal(cleanPlayQuery({ play: 'spread', date: 'soon' }), null);
+});
+
+test('the home page leads with picks and keeps research secondary', () => {
+  const source = fs.readFileSync(path.join(root, 'app/page.tsx'), 'utf8');
+  const plays = source.indexOf('<HomeBoard');
+  const research = source.indexOf('<TodayResearch');
+  assert.ok(plays > 0 && research > plays);
+  assert.equal(source.includes('<PublicRecord'), false);
+  assert.equal(source.includes('Today, with context'), false);
 });
 
 test('ATS day preserves frozen winning selection and never fills an empty API response', async () => {

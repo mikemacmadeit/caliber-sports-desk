@@ -58,7 +58,6 @@ export function PublicRecord({ league = "all" }: { league?: string }) {
   const [record, setRecord] = useState<YearRecord | null>(() => cachedYear(`${year}:${league}`));
   const [loadedKey, setLoadedKey] = useState(`${year}:${league}`);
   const [failed, setFailed] = useState(false);
-  const [access, setAccess] = useState<"guest" | "account" | "member">("guest");
 
   useEffect(() => {
     let cancel = false;
@@ -81,24 +80,6 @@ export function PublicRecord({ league = "all" }: { league?: string }) {
     };
   }, [league, year]);
 
-  useEffect(() => {
-    let cancel = false;
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancel) return;
-        if (data?.user?.subscribed || data?.user?.admin) setAccess("member");
-        else if (data?.user) setAccess("account");
-        else setAccess("guest");
-      })
-      .catch(() => {
-        if (!cancel) setAccess("guest");
-      });
-    return () => {
-      cancel = true;
-    };
-  }, []);
-
   // A changed filter must not render the previous league while its request loads.
   if (loadedKey !== `${year}:${league}`) return <section className="plate p-5" aria-label="Public record"><p role="status">Opening the public record…</p></section>;
   const graded = record ? record.win + record.loss : 0;
@@ -106,75 +87,33 @@ export function PublicRecord({ league = "all" }: { league?: string }) {
   const ledger = league === "all" ? "/track-record" : `/track-record?league=${league}`;
 
   return (
-    <section className="plate px-5 py-5 sm:px-6" aria-label="Public record">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="kicker">The record stays on the page</p>
-          <h2 className="mt-2 font-display text-3xl uppercase leading-none tracking-wide sm:text-4xl">
-            {record?.year || year} · what the calls did
-          </h2>
-        </div>
-        <Link href={ledger} className="inline-flex min-h-11 items-center font-display text-xl uppercase tracking-wide text-gold">
-          Full ledger →
-        </Link>
+    <section className="plate p-4 sm:p-5" aria-label="Public record">
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
+        <h2 className="font-display text-2xl uppercase tracking-wide">{record?.year || year} saved-pick results</h2>
+        <Link href={ledger} className="filter-link text-gold">View all results →</Link>
       </div>
-
-      {!record && !failed ? <p className="mt-4 text-sm text-mute">Opening the public record…</p> : null}
-      {failed && !record ? (
-        <p className="mt-4 text-sm text-mute">The year total is taking a moment. The full ledger is still open.</p>
-      ) : null}
-      {failed && record ? <p role="status" className="mt-4 text-sm text-mute">Record refresh failed. Showing the last loaded totals.</p> : null}
-      {record && record.days === 0 ? (
-        <p className="mt-4 max-w-xl text-sm text-paper/80">
-          No graded calls in {record.year} yet. Finished games land here, including the ones that lost.
-        </p>
-      ) : null}
-      {record && record.days > 0 ? (
-        <>
-          <div className="mt-4 grid gap-3 sm:grid-cols-4">
-            <Stat label="Record" value={`${record.win}–${record.loss}`} hint={record.pending ? `${record.pending} still open` : "Graded"} />
-            <Stat label="Hit rate" value={hit == null ? "—" : `${hit.toFixed(1)}%`} hint={`${graded} graded`} />
-            <Stat
-              label="Units"
-              value={record.priced ? signed(record.units) : "—"}
-              hint={record.priced ? `${record.priced} priced picks` : "No prices graded"}
-              tone={record.priced && record.units > 0 ? "text-green-300" : record.priced && record.units < 0 ? "text-red-300" : "text-paper"}
-            />
-            <Stat label="Days" value={String(record.days)} hint="Saved on the record" />
-          </div>
-          {record.markets.length ? (
-            <p className="mt-4 font-mono text-xs uppercase tracking-[0.12em] text-mute">
-              {record.markets.map((market) => `${market.label} ${market.win}–${market.loss}${market.priced ? ` ${signed(market.units)}` : ""}`).join(" · ")}
-            </p>
-          ) : null}
-        </>
-      ) : null}
-
-      {access === "member" ? null : (
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
-          <p className="max-w-xl text-sm leading-relaxed text-paper/80">
-            This part is free. The next call — the side, the prop, the ticket — opens before kickoff with a subscription.
-          </p>
-          <Link
-            href={access === "account" ? "/account" : "/signup"}
-            className="inline-flex min-h-11 items-center bg-gold px-4 font-display text-xl uppercase tracking-wide text-ink-950"
-          >
-            See the call
-          </Link>
-        </div>
-      )}
+      {!record && !failed ? <p role="status" className="mt-2 text-sm text-mute">Opening the public record…</p> : null}
+      {failed ? <p role="status" className="mt-2 text-sm text-mute">{record ? "Refresh failed. Showing the last loaded totals." : "The year total is temporarily unavailable. Try the Results page."}</p> : null}
+      {record && !graded ? <p className="mt-2 text-sm text-mute">No wins or losses graded in {record.year} yet.{record.pending ? ` ${record.pending} picks pending.` : ""}</p> : null}
+      {record && graded > 0 ? <>
+        <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-3">
+          <Stat label="Win–loss" value={`${record.win}–${record.loss}`} hint={`${record.pending} pending`} />
+          <Stat label="Hit rate" value={hit == null ? "—" : `${hit.toFixed(1)}%`} hint={`${graded} graded`} />
+          <Stat label="Net units" value={record.priced ? signed(record.units) : "—"} hint={record.priced ? `${record.priced} priced picks` : "No prices graded"}
+            tone={record.priced && record.units > 0 ? "text-green-300" : record.priced && record.units < 0 ? "text-red-300" : "text-paper"} />
+        </dl>
+        <p className="mt-3 text-xs leading-relaxed text-mute">One unit is one standard stake. Open Results to check the source and status of each selection.</p>
+      </> : null}
     </section>
   );
 }
 
 function Stat({ label, value, hint, tone = "text-paper" }: { label: string; value: string; hint: string; tone?: string }) {
-  return (
-    <div>
-      <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">{label}</p>
-      <p className={`mt-2 font-display text-4xl uppercase leading-none tracking-wide ${tone}`}>{value}</p>
-      <p className="mt-2 text-xs text-mute">{hint}</p>
-    </div>
-  );
+  return <div>
+    <dt className="text-xs text-mute">{label}</dt>
+    <dd className={`mt-1 font-display text-3xl leading-none ${tone}`}>{value}</dd>
+    <dd className="mt-1 text-xs text-mute">{hint}</dd>
+  </div>;
 }
 
 function signed(value: number) {

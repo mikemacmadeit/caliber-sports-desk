@@ -1373,7 +1373,7 @@ def best_bets(
     session: Session = Depends(db_session),
 ) -> dict[str, Any]:
     """Spread sides and the saved desk props for one day."""
-    from app.queries import attach_team_marks
+    from app.queries import attach_game_marks, attach_team_marks
     from spe.desk.best_bets import _price_card, build_best_bets
     from spe.props.game_picks import saved_desk_props
 
@@ -1389,6 +1389,9 @@ def best_bets(
 
     apply_recorded_results(session, payload["spreads"], payload["prices"])
     payload["spreads"] = attach_team_marks(session, payload["spreads"])
+    # Prop cards only carry abbreviations. Attach the game's college or NFL marks
+    # so BUF on an FBS slate is the Bulls, not the Bills.
+    attach_game_marks(session, payload["prices"])
     payload["disclaimer"] = disclaimer()
     return payload
 

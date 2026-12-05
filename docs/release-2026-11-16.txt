@@ -1,6 +1,8 @@
 Release candidate: production readiness corrections, November 16, 2026
 
-This supersedes implementation details in the preceding local readiness notes.
+Historical November 16 implementation and incident record; operational handoff
+updated December 5. Current commands: infra/deploy/RELEASE_READINESS.md and
+OPERATIONS_CHECKS.md. Historical incidents below do not describe current health.
 Deployment success must be verified separately using the exact released commit.
 
 Behavior
@@ -26,7 +28,7 @@ Release order
 1. Back up the existing database and rehearse additive Alembic migrations.
 2. Pass backend, PostgreSQL, frontend contract and production build checks.
 3. Configure /health as Render's routing probe and /ready for data freshness.
-4. Deploy the API with pre-deploy migration through 20261116_04.
+4. Deploy the API with pre-deploy migration through current head 20261205_05.
 5. Deploy supervised odds, settlement, inputs and separate TD worker lanes.
 6. Deploy the matching Netlify website, with the same private AUTH_PROXY_SECRET.
 7. Verify public API behavior and actual worker completion before declaring healthy.
@@ -36,8 +38,10 @@ Original picks and historical outcomes must not be replaced with hindsight picks
 Missing source data must not be labeled healthy. Known-out players are withheld,
 but a fresh active report cannot guarantee future snaps or a touchdown.
 SMTP, live Stripe configuration, owner policies and domain setup remain owner tasks.
-Full browser journey sign-off requires the project's IronBee tools, unavailable
-in the current agent session. No equivalent browser sign-off is claimed.
+December 5 browser evidence supersedes the old unavailable-tool limitation: the
+isolated production-build Playwright suite passed 20 desktop/mobile cases using
+disposable data and simulated providers. Rerun on the final follow-up candidate;
+real provider delivery and hosted configuration remain unverified.
 The full selection/simulation policy still needs prospective NFL and college
 evaluation separately, using frozen pre-kickoff candidates, inputs and prices.
 
@@ -64,9 +68,10 @@ Optimization and reliability follow-up (November 16)
 Validation: full backend/PostgreSQL suite, frontend contracts, production build,
 zero high-severity dependency findings, restored-data memory/query benchmarks,
 and exact-commit deployment/job/HTTP checks are recorded in the accompanying
-optimization-review-20261116 output directory. Browser journey verification still
-requires the project's unavailable IronBee tools. This is not a prediction-accuracy
-claim or a large-concurrency capacity certification.
+optimization-review-20261116 output directory. Current browser verification uses
+the checked-in Playwright runner; see docs/ui-cleanup-20261205.txt for the dated
+20-case baseline. This is not a prediction-accuracy claim or a large-concurrency
+capacity certification.
 
 Second reliability pass
 - Reuse the caller's database session for ATS/prop snapshot reads, batch the four

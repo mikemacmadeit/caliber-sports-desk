@@ -247,6 +247,6 @@ def test_alembic_adopts_existing_database_without_losing_users(tmp_path, monkeyp
     command.upgrade(Config("infra/alembic.ini"), "head")
     command.upgrade(Config("infra/alembic.ini"), "head")
     with Session(engine) as db:
-        assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261116_04"
+        assert db.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "20261205_05"
         assert db.query(AccountUser).count() == int(existing)
     engine.dispose()

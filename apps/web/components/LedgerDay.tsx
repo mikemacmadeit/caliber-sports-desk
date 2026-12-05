@@ -15,6 +15,7 @@ export type LedgerRow = {
 };
 
 const GROUPS: [string, string][] = [
+  ["moneyline", "Moneyline"],
   ["point_spread", "Spreads"],
   ["anytime_td", "Anytime TD"],
   ["receptions", "Receptions"],
@@ -26,7 +27,9 @@ const FILTERS = [
   ["all", "All"],
   ["win", "Wins"],
   ["loss", "Losses"],
-  ["pending", "Open"],
+  ["push", "Pushes"],
+  ["void", "Voids"],
+  ["pending", "Pending"],
 ] as const;
 
 type Filter = (typeof FILTERS)[number][0];
@@ -42,12 +45,17 @@ export function LedgerDay({
   const [market, setMarket] = useState("all");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const totals = useMemo(() => score(rows), [rows]);
+  const groups = useMemo(() => [
+    ...GROUPS,
+    ...Array.from(new Set(rows.map(row => row.market_id)))
+      .filter(id => !GROUPS.some(([known]) => known === id))
+      .map(id => [id, id.replace(/_/g, " ")] as [string, string]),
+  ], [rows]);
   const markets = useMemo(
-    () => GROUPS.map(([id, label]) => ({ id, label, ...score(rows.filter((row) => row.market_id === id)) })).filter((item) => item.count > 0),
-    [rows],
+    () => groups.map(([id, label]) => ({ id, label, ...score(rows.filter((row) => row.market_id === id)) })).filter((item) => item.count > 0),
+    [rows, groups],
   );
-  const visible = rows.filter((row) => (market === "all" || row.market_id === market) && (filter === "all" || row.result === filter));
-  const narrowed = market !== "all" || filter !== "all";
+  const visible = rows.filter((row) => (market === "all" || row.market_id === market) && matchesResult(row.result, filter));
 
   if (!rows.length) {
     return (
@@ -65,18 +73,20 @@ export function LedgerDay({
         <p className="font-mono text-xs uppercase tracking-[0.16em] text-mute">{rows.length} picks</p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
         <Tile label="Record" value={`${totals.win}–${totals.loss}`} hint={totals.pending ? `${totals.pending} still open` : totals.push ? pushLabel(totals.push) : "Graded"} />
         <Tile label="Hit rate" value={totals.hit == null ? "—" : percent(totals.hit)} hint={`${totals.graded} graded`} />
-        <Tile label="Units" value={signed(totals.units)} hint={totals.priced ? `${totals.priced} priced picks` : "No prices graded"} tone={totals.units > 0 ? "win" : totals.units < 0 ? "loss" : undefined} />
-        <Tile label="Still open" value={String(totals.pending)} hint={totals.pending ? "Waiting on a stat" : totals.push ? pushLabel(totals.push) : "Graded"} />
+        <Tile label="Net units" value={totals.priced ? signed(totals.units) : "—"} hint={totals.priced ? `${totals.priced} priced picks` : "No prices graded"} tone={totals.units > 0 ? "win" : totals.units < 0 ? "loss" : undefined} />
       </div>
 
-      <div className="plate overflow-x-auto">
-        <table className="w-full min-w-[36rem] text-left">
+      <details className="plate p-4">
+        <summary className="min-h-11 cursor-pointer content-center text-sm text-gold">Market totals and how returns are counted</summary>
+        <p className="mb-3 text-xs leading-relaxed text-mute">One unit is one standard stake. Returns require a recorded price; missing prices do not count as zero returns. Hit rate uses wins and losses only. Pushes and voids are separate.</p>
+        <div className="overflow-x-auto" role="region" aria-label="Market totals; scroll horizontally for all columns" tabIndex={0}>
+        <table className="w-full min-w-[32rem] text-left">
           <caption className="sr-only">Totals by market</caption>
           <thead>
-            <tr className="font-mono text-[10px] uppercase tracking-[0.16em] text-mute">
+            <tr className="text-xs text-mute">
               <th className="px-4 py-3 font-normal">Market</th>
               <th className="px-4 py-3 font-normal">Record</th>
               <th className="px-4 py-3 font-normal">Hit rate</th>
@@ -90,11 +100,12 @@ export function LedgerDay({
             ))}
           </tbody>
         </table>
-      </div>
+        </div>
+      </details>
 
       <div className="flex flex-wrap gap-2" aria-label="Show">
         {FILTERS.map(([value, label]) => {
-          const count = value === "all" ? rows.length : rows.filter((row) => row.result === value).length;
+          const count = rows.filter(row => matchesResult(row.result, value)).length;
           return (
             <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={chip(filter === value)}>
               {label} {count}
@@ -112,11 +123,11 @@ export function LedgerDay({
         ))}
       </div>
 
-      {GROUPS.map(([id, label]) => {
+      {groups.map(([id, label]) => {
         const group = visible.filter((row) => row.market_id === id);
         if (!group.length) return null;
         const full = score(rows.filter((row) => row.market_id === id));
-        const expanded = narrowed ? open[id] !== false : Boolean(open[id]);
+        const expanded = open[id] !== false;
         return (
           <div key={id} className="plate">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -125,7 +136,7 @@ export function LedgerDay({
                 <p className="mt-1 font-mono text-xs uppercase tracking-[0.14em] text-mute">
                   {full.win}–{full.loss}
                   {full.hit == null ? "" : ` · ${percent(full.hit)}`}
-                  {full.priced ? ` · ${signed(full.units)}` : ""}
+                  {full.priced ? ` · ${signed(full.units)} units` : ""}
                 </p>
               </div>
               <button
@@ -134,7 +145,7 @@ export function LedgerDay({
                 onClick={() => setOpen((current) => ({ ...current, [id]: !expanded }))}
                 className={chip(expanded)}
               >
-                {expanded ? "Hide calls" : `Show ${group.length} calls`}
+                {expanded ? "Hide picks" : `Show ${group.length} picks`}
               </button>
             </div>
             {expanded ? (
@@ -149,7 +160,7 @@ export function LedgerDay({
       })}
       {visible.length === 0 ? <p className="text-sm text-mute">Nothing in this filter.</p> : null}
       {rows.length && !rows.some((row) => row.market_id === "receptions" || row.market_id === "rushing_yards" || row.market_id === "receiving_yards") ? (
-        <p className="text-sm text-mute">No prop call was saved for this day. Receptions and yards need a price, and none was on the board.</p>
+        <p className="text-sm text-mute">No receptions or yardage picks were saved for this day.</p>
       ) : null}
     </section>
   );
@@ -183,16 +194,22 @@ function ResultLine({ row }: { row: LedgerRow }) {
   const won = row.result === "win";
   const lost = row.result === "loss";
   const missed = row.result === "void";
-  const label = won ? "Win" : lost ? "Loss" : row.result === "push" ? "Push" : missed ? "Didn't play" : "Open";
+  const label = won ? "Win" : lost ? "Loss" : row.result === "push" ? "Push" : missed ? "Void" : "Pending";
   const bits = splitDetail(row.detail);
   return (
-    <li title={row.detail || undefined} className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto_auto] items-center gap-x-3 border-t border-white/10 px-4 py-1.5 first:border-t-0 sm:odd:border-r sm:[&:nth-child(2)]:border-t-0">
+    <li className={`grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-3 border-t border-white/10 px-4 py-3 first:border-t-0 sm:odd:border-r sm:[&:nth-child(2)]:border-t-0 ${won ? "bg-green-500/5" : lost ? "bg-red-500/5" : ""}`}>
       <span aria-label={label} className={`flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold ${won ? "bg-green-500 text-black" : lost ? "bg-red-500 text-white" : "bg-white/10 text-mute"}`}>
         {won ? "✓" : lost ? "✕" : "–"}
       </span>
-      <span className="min-w-0 truncate text-sm text-paper">{row.sentence}</span>
-      <span className="font-mono text-[11px] text-mute">{missed ? "Didn't play" : bits.outcome}</span>
-      <span className={`w-12 text-right font-mono text-xs ${toneClass(row.units)}`}>{row.units == null ? "" : signed(row.units)}</span>
+      <div className="min-w-0">
+        <p className="break-words text-sm leading-relaxed text-paper">{row.sentence}</p>
+        <p className="mt-1 text-xs text-mute">{label}{bits.outcome ? ` · ${bits.outcome}` : ""}</p>
+        {row.detail ? <details className="mt-1 text-xs text-mute">
+          <summary className="inline-flex min-h-11 cursor-pointer items-center text-gold">Result details</summary>
+          <p className="pb-2 leading-relaxed">{row.detail}</p>
+        </details> : null}
+      </div>
+      <span className={`text-right font-mono text-xs ${toneClass(row.units)}`}>{row.units == null ? "" : `${signed(row.units)}u`}</span>
     </li>
   );
 }
@@ -206,8 +223,8 @@ function splitDetail(detail?: string | null) {
 function Tile({ label, value, hint, tone }: { label: string; value: string; hint: string; tone?: "win" | "loss" }) {
   return (
     <div className="plate px-4 py-4">
-      <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">{label}</p>
-      <p className={`mt-2 font-display text-4xl uppercase leading-none tracking-wide ${tone === "win" ? "text-green-300" : tone === "loss" ? "text-red-300" : "text-paper"}`}>{value}</p>
+      <p className="text-xs text-mute">{label}</p>
+      <p className={`mt-2 font-display text-3xl uppercase leading-none tracking-wide ${tone === "win" ? "text-green-300" : tone === "loss" ? "text-red-300" : "text-paper"}`}>{value}</p>
       <p className="mt-2 text-xs text-mute">{hint}</p>
     </div>
   );
@@ -227,7 +244,11 @@ function score(rows: LedgerRow[]): Tally {
 }
 
 function chip(active: boolean) {
-  return `rounded-full border px-3 py-1.5 text-sm ${active ? "border-gold bg-gold text-ink-950" : "border-white/15 text-paper"}`;
+  return `min-h-11 rounded-md border px-3 py-2 text-sm ${active ? "border-gold bg-gold text-ink-950" : "border-white/15 text-paper"}`;
+}
+
+function matchesResult(result: string, filter: Filter) {
+  return filter === "all" || (filter === "pending" ? !["win", "loss", "push", "void"].includes(result) : result === filter);
 }
 
 function pushLabel(count: number) {

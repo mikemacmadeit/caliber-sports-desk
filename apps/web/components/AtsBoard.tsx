@@ -91,8 +91,8 @@ export function AtsBoard({
   const query = { league, sort, side, date };
 
   return (
-    <div className="space-y-8">
-      <div className="grid gap-3 lg:grid-cols-3">
+    <div className="space-y-4">
+      <details className="rounded-xl border border-white/15 p-3"><summary className="cursor-pointer text-sm text-mute">Daily results · Moneyline {wins}–{losses} · Spread {correct}–{misses} · {openRows.length} pending</summary><div className="mt-3 grid gap-3 sm:grid-cols-3">
         <Ledger
           kicker="Moneyline"
           wins={wins}
@@ -128,13 +128,14 @@ export function AtsBoard({
           tone="text-paper"
           active={view === "open"}
         />
-      </div>
+      </div></details>
 
       <div className="flex flex-wrap items-center gap-2">
         {SORTS.map((item) => (
           <Link
             key={item.id}
             href={withQuery("/ats", { ...query, sort: item.id, view: view === "all" ? undefined : view, result, book })}
+            aria-current={sort === item.id ? "true" : undefined}
             className={chip(sort === item.id)}
           >
             {item.label}
@@ -145,6 +146,7 @@ export function AtsBoard({
           <Link
             key={item.id}
             href={withQuery("/ats", { ...query, side: item.id, view: view === "all" ? undefined : view, result, book })}
+            aria-current={side === item.id ? "true" : undefined}
             className={chip(side === item.id)}
           >
             {item.label}
@@ -167,9 +169,9 @@ export function AtsBoard({
       ) : (
         <section className="space-y-3">
           <SectionHead
-            kicker="This day"
-            title="Every game"
-            meta={`${rows.length} games · ${finalRows.length} finished · Moneyline ${wins}–${losses} · Spread ${correct}–${misses}`}
+            kicker={date || "Selected day"}
+            title="Game picks"
+            meta={`${listed.length} games shown · ${finalRows.length} finished`}
           />
           <div className="grid gap-3 md:grid-cols-2">
             {listed.map((row) => (
@@ -287,7 +289,8 @@ function Ledger({
     return (
       <Link
         href={toggleHref(query, view, activeBook === bookName ? activeResult : undefined, activeBook, "final", next, bookName)}
-        className={`font-mono text-[10px] uppercase tracking-[0.16em] ${on ? tone : "text-mute hover:text-paper"}`}
+        aria-current={on ? "true" : undefined}
+        className={`inline-flex min-h-11 items-center rounded px-2 text-xs ${on ? tone : "text-mute hover:text-paper"}`}
       >
         {word} {count}
       </Link>
@@ -296,9 +299,9 @@ function Ledger({
   const rate = recordRate(wins, losses);
   return (
     <div className={`plate px-4 py-4 ${activeBook === bookName && view === "final" ? "border-gold/70" : ""}`}>
-      <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-mute">{kicker}</p>
+      <p className="font-mono text-xs uppercase tracking-wide text-mute">{kicker}</p>
       <p className="mt-2 flex items-baseline gap-3">
-        <span className="font-display text-5xl leading-none tracking-wide text-paper">
+        <span className="font-display text-3xl leading-none tracking-wide text-paper">
           {wins}–{losses}
         </span>
         {rate ? <span className="font-display text-2xl leading-none tracking-wide text-gold">{rate}</span> : null}
@@ -316,7 +319,7 @@ function Ledger({
 }
 
 function chip(active: boolean) {
-  return `px-4 py-1.5 font-display text-lg uppercase tracking-wide ${
+  return `inline-flex min-h-11 items-center rounded px-4 py-2 font-display text-lg uppercase tracking-wide ${
     active ? "bg-gold text-ink-950" : "border border-white/15 text-mute hover:text-paper"
   }`;
 }
@@ -335,8 +338,8 @@ function RecordLink({
   active: boolean;
 }) {
   return (
-    <Link href={href} className={`plate block px-4 py-4 ${active ? "border-gold/70" : ""}`}>
-      <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-mute">{label}</div>
+    <Link href={href} aria-current={active ? "true" : undefined} className={`plate block px-4 py-4 ${active ? "border-gold/70" : ""}`}>
+      <div className="font-mono text-xs uppercase tracking-wide text-mute">{label}</div>
       <div className={`mt-2 font-display text-5xl uppercase leading-none tracking-wide ${tone}`}>{value}</div>
     </Link>
   );
@@ -347,9 +350,9 @@ function SectionHead({ kicker, title, meta }: { kicker: string; title: string; m
     <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/10 pb-3">
       <div>
         <p className="kicker">{kicker}</p>
-        <h2 className="mt-2 font-display text-4xl uppercase leading-none tracking-wide">{title}</h2>
+        <h2 className="mt-1 font-display text-3xl uppercase leading-none tracking-wide">{title}</h2>
       </div>
-      <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-mute">{meta}</p>
+      <p className="font-mono text-xs uppercase tracking-wide text-mute">{meta}</p>
     </div>
   );
 }

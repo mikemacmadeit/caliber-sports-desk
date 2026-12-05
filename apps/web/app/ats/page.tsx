@@ -5,8 +5,6 @@ import { PageHeader } from "@/components/PageHeader";
 import { apiGet } from "@/lib/api";
 import { slateToday, validDay, validLeague, withQuery, type SlateDays } from "@/lib/days";
 import { callsForDate } from "@/lib/atsDay";
-import { keepDogWeLiked, layingPointsWins, postedSpread } from "@/lib/gradeCalls";
-import { withMoneylinePrices } from "@/lib/moneylinePrices";
 import { collapseAtsRows } from "@/lib/sameGame";
 
 type AtsPayload = {
@@ -39,12 +37,7 @@ export default async function AtsPage({
   const boardView = view === "open" || view === "final" ? view : "all";
   const boardResult = result === "correct" || result === "miss" || result === "push" ? result : undefined;
   const boardBook = book === "ml" || book === "spread" ? book : undefined;
-  const dayRows = await withMoneylinePrices(
-    collapseAtsRows(await callsForDate(data?.rows ?? [], selected, league)).map((row) =>
-      layingPointsWins(keepDogWeLiked(postedSpread(row))),
-    ),
-    selected,
-  );
+  const dayRows = collapseAtsRows(await callsForDate(data?.rows ?? [], selected, league));
   const filters = {
     sort,
     side,
@@ -54,11 +47,11 @@ export default async function AtsPage({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
         kicker="The card"
-        title="Against the Spread"
-        lede="Every game on the day stays up. A close NFL game gets our side when the score is a point to a touchdown off the number. A close college game gets our side inside a field goal of that. A game a touchdown apart takes the number's side. Finished games show what hit and what missed."
+        title="Spreads & Moneyline"
+        lede="Our side in each game, with separate spread and outright-winner estimates."
         action={<LeagueToggle value={league} basePath="/ats" date={selected} today={today} extra={filters} />}
       />
       {days ? (

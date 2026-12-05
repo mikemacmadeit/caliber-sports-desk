@@ -17,11 +17,12 @@ export function BackLink() {
     setReady(true);
   }, [href]);
 
-  const label = previous ? pageLabel(previous) : ready ? "Board" : "Back";
+  const label = previous ? pageLabel(previous) : ready ? "Today" : "Back";
 
   return (
     <button
       type="button"
+      aria-label={label === "Back" ? "Go back" : `Back to ${label}`}
       onClick={() => {
         if (previous) {
           router.back();
@@ -29,9 +30,9 @@ export function BackLink() {
         }
         router.push("/");
       }}
-      className="font-mono text-[10px] uppercase tracking-[0.28em] text-mute hover:text-gold"
+      className="-ml-2 inline-flex min-h-11 items-center gap-2 rounded-md px-2 text-sm font-medium text-mute hover:bg-white/5 hover:text-gold"
     >
-      ← {label}
+      <span aria-hidden="true">←</span> {label}
     </button>
   );
 }

@@ -1,14 +1,12 @@
 "use client";
 
 import { accountFetch } from "@/lib/authClient";
-
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
-export function AccountMenu({ className = "" }: { className?: string }) {
+export function AccountMenu({ className = "", compact = false }: { className?: string; compact?: boolean }) {
   const pathname = usePathname();
-  const [href, setHref] = useState("/account");
   const [label, setLabel] = useState("Account");
   const [guest, setGuest] = useState(false);
   const [pitch, setPitch] = useState(false);
@@ -19,61 +17,36 @@ export function AccountMenu({ className = "" }: { className?: string }) {
       .then((res) => { if (!res.ok) throw new Error("Account unavailable"); return res.json(); })
       .then((data) => {
         if (cancel) return;
-        if (data.user?.admin) {
-          setGuest(false);
-          setPitch(false);
-          setHref("/account");
-          setLabel("Admin");
-        } else if (data.user?.subscribed) {
-          setGuest(false);
-          setPitch(false);
-          setHref("/account");
-          setLabel("Member");
-        } else if (data.user) {
-          setGuest(false);
-          setPitch(true);
-        } else {
-          setPitch(false);
-          setGuest(true);
-        }
+        setGuest(!data.user);
+        setPitch(!!data.user && !data.user.subscribed && !data.user.admin);
+        setLabel(data.user?.admin ? "Account · Admin" : data.user?.subscribed ? "Account · Member" : "Account");
       })
       .catch(() => {
         if (!cancel) {
           setGuest(false);
           setPitch(false);
-          setHref("/account");
           setLabel("Account unavailable");
         }
       });
-    return () => {
-      cancel = true;
-    };
+    return () => { cancel = true; };
   }, [pathname]);
 
+  if (compact) {
+    return <Link href={guest ? "/login" : "/account"} aria-label={guest ? "Log in to your account" : label} className={`inline-flex min-h-11 items-center rounded-md px-3 text-sm font-medium text-paper/85 hover:bg-white/5 hover:text-paper ${className}`}>{guest ? "Log in" : "Account"}</Link>;
+  }
+
   if (pitch) {
-    return (
-      <Link href="/account" className={`inline-flex min-h-11 items-center bg-gold px-3 font-display text-lg uppercase tracking-wide text-ink-950 ${className}`}>
-        Subscribe
-      </Link>
-    );
+    return <Link href="/account" className={`btn-primary ${className}`}>Membership</Link>;
   }
 
   if (guest) {
     return (
       <span className={`flex flex-wrap items-center gap-2 ${className}`}>
-        <Link href="/signup" className="inline-flex min-h-11 items-center bg-gold px-3 font-display text-lg uppercase tracking-wide text-ink-950">
-          Subscribe
-        </Link>
-        <Link href="/login" className="inline-flex min-h-11 items-center px-1 font-mono text-[10px] uppercase tracking-[0.22em] text-paper/70">
-          Log in
-        </Link>
+        <Link href="/signup" className="btn-primary">Create account</Link>
+        <Link href="/login" className="inline-flex min-h-11 items-center px-2 text-sm text-paper/80 hover:text-paper">Log in</Link>
       </span>
     );
   }
 
-  return (
-    <Link href={href} className={`inline-flex min-h-11 items-center font-mono text-[10px] uppercase tracking-[0.22em] text-gold ${className}`}>
-      {label}
-    </Link>
-  );
+  return <Link href="/account" className={`inline-flex min-h-11 items-center text-sm font-medium text-gold ${className}`}>{label}</Link>;
 }

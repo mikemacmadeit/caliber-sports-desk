@@ -4,16 +4,14 @@ import { accountFetch } from "@/lib/authClient";
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
+import { MembershipPrice } from "@/components/MembershipPrice";
+import { membershipState, type MembershipAccount } from "@/lib/membership";
 
-type User = {
+type User = MembershipAccount & {
   email: string;
   email_verified?: boolean;
-  subscribed: boolean;
-  subscription_status: string;
-  admin?: boolean;
-  billing_available?: boolean;
 };
 
 export default function AccountPage() {
@@ -32,36 +30,51 @@ function AccountPanel() {
   const [deletePassword, setDeletePassword] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
+  const [confirmation, setConfirmation] = useState<"checking" | "failed" | null>(null);
+  const [confirmationError, setConfirmationError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const sessionId = params.get("session_id");
 
-  async function load() {
-    const res = await accountFetch("/api/auth/me", { cache: "no-store" });
-    if (!res.ok) throw new Error("Your account is temporarily unavailable.");
-    const data = await res.json().catch(() => ({ user: null }));
-    setUser(data.user ?? null);
-    return data.user as User | null;
-  }
+  const confirmPayment = useCallback(async (checkoutId: string, isCurrent: () => boolean = () => true) => {
+    setConfirmation("checking");
+    setConfirmationError("");
+    try {
+      const res = await accountFetch("/api/auth/confirm", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: checkoutId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.user) throw new Error(typeof data.detail === "string" ? data.detail : "Could not confirm your checkout yet.");
+      if (!isCurrent()) return;
+      setUser(data.user);
+      setConfirmation(null);
+      setNotice("Checkout confirmed. Your current membership status is shown below.");
+      router.replace("/account");
+    } catch (failure) {
+      if (!isCurrent()) return;
+      setConfirmation("failed");
+      setConfirmationError(failure instanceof Error ? failure.message : "Could not confirm your checkout yet.");
+    }
+  }, [router]);
 
   useEffect(() => {
     let cancel = false;
+    setLoadFailed(false);
+    setError(null);
     (async () => {
-      const current = await load();
-      const sessionId = params.get("session_id");
-      if (!cancel && sessionId && current) {
-        const res = await accountFetch("/api/auth/confirm", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ session_id: sessionId }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) setError(typeof data.detail === "string" ? data.detail : "Could not confirm the payment.");
-        else setUser(data.user ?? current);
-        router.replace("/account");
-      }
-    })().catch(() => { if (!cancel) { setError("Could not load your account. Please refresh the page."); setUser(null); } });
+      const res = await accountFetch("/api/auth/me", { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !("user" in data)) throw new Error("Account unavailable");
+      if (cancel) return;
+      const current = data.user as User | null;
+      setUser(current);
+      if (sessionId && current) await confirmPayment(sessionId, () => !cancel);
+    })().catch(() => { if (!cancel) { setError("Could not load your account. Please try again."); setLoadFailed(true); } });
     return () => {
       cancel = true;
     };
-  }, [params, router]);
+  }, [sessionId, confirmPayment, loadAttempt]);
 
   async function accountAction(action: "verification" | "delete") {
     setPending(true); setError(null); setNotice("");
@@ -100,80 +113,70 @@ function AccountPanel() {
     } catch { setError("Could not log out. Please try again."); }
   }
 
+  const membership = user ? membershipState(user) : null;
+  const billingBusy = pending || confirmation !== null;
+
   return (
-    <div className="space-y-8">
-      <PageHeader kicker="Account" title="The desk" lede="One plan. $19.99 a month. The call before kickoff." />
-      {error && !user ? <p role="alert" className="text-heat">{error}</p> : null}
-      {user === undefined ? <p className="text-sm text-mute">Loading the account.</p> : null}
+    <div className="mx-auto w-full max-w-2xl space-y-6">
+      <PageHeader kicker="Your profile" title="Account" lede="Manage membership, email, security and billing." />
+      {error ? <p role="alert" className="text-sm text-heat">{error}</p> : null}
+      {notice ? <p role="status" className="plate p-4 text-sm">{notice}</p> : null}
+      {loadFailed ? <button type="button" className="btn-primary" onClick={() => setLoadAttempt(attempt => attempt + 1)}>Retry loading account</button> : null}
+      {user === undefined && !loadFailed ? <p role="status" className="text-sm text-mute">Loading your account...</p> : null}
+      {confirmation === "checking" ? <p role="status" className="plate p-4 text-sm">Confirming your checkout...</p> : null}
+      {confirmation === "failed" ? <section className="plate space-y-3 p-5">
+        <h2 className="text-lg font-medium">Checkout confirmation pending</h2>
+        <p role="alert" className="text-sm text-heat">{confirmationError}</p>
+        <p className="text-sm text-mute">Your checkout reference is saved in this page address. Retry confirmation to check the payment before starting another checkout.</p>
+        <button type="button" className="btn-primary" onClick={() => sessionId && confirmPayment(sessionId)}>Retry confirmation</button>
+      </section> : null}
       {user === null ? (
-        <div className="plate max-w-md space-y-4 px-5 py-6">
-          <p className="text-sm text-paper/80">Log in to subscribe, or create an account.</p>
+        <section className="plate space-y-4 p-5">
+          <h2 className="text-xl font-medium">Sign in to your account</h2>
+          <p className="text-sm text-mute">Manage your membership or create an account to get started.</p>
+          {sessionId ? <p className="text-sm text-mute">Log in to the account used at checkout to confirm your payment.</p> : null}
           <div className="flex flex-wrap gap-3">
-            <Link href="/login" className="inline-flex min-h-11 items-center bg-gold px-4 font-display text-xl uppercase tracking-wide text-ink-950">
-              Log in
-            </Link>
-            <Link href="/signup" className="inline-flex min-h-11 items-center px-4 font-display text-xl uppercase tracking-wide text-paper">
-              Sign up
-            </Link>
+            <Link href={sessionId ? `/login?checkout_session_id=${encodeURIComponent(sessionId)}` : "/login"} className="btn-primary">Log in</Link>
+            <Link href="/signup" className="inline-flex min-h-11 items-center px-4 text-sm text-gold">Create account</Link>
           </div>
-          <details className="border-t border-white/10 pt-4 text-sm"><summary className="cursor-pointer text-mute">Delete account</summary>
-            <p className="mt-3">This removes your login and contact details. Billing audit records remain. Cancel any renewing subscription in billing first.</p>
-            <form onSubmit={(event) => { event.preventDefault(); accountAction("delete"); }} className="mt-3 space-y-3">
-              <label className="block">Confirm your password<input className="field-input mt-2" type="password" required maxLength={200} autoComplete="current-password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} /></label>
-              <button type="submit" disabled={pending} className="min-h-11 border border-red-400 px-4 text-red-300">Permanently remove my account access</button>
-            </form>
-          </details>
-        </div>
+        </section>
       ) : null}
       {user ? (
-        <div className="plate max-w-md space-y-4 px-5 py-6">
-          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">{user.email}</p>
-          <p className="font-display text-4xl uppercase leading-none tracking-wide">
-            {user.admin ? "Admin" : user.subscribed ? "Subscribed" : "Not subscribed"}
-          </p>
-          <p className="text-sm leading-relaxed text-paper/70">
-            {user.admin
-              ? "This desk account sees every call, before kickoff and after."
-              : user.subscribed
-                ? "The call is open before kickoff. Manage or cancel the monthly plan in billing."
-                : "Finals stay on the ledger. Subscribe to see the call before kickoff."}
-          </p>
-          {!user.email_verified && !user.admin ? <div className="space-y-2 text-sm"><p>Verify your email before starting a subscription.</p><button type="button" disabled={pending} onClick={() => accountAction("verification")} className="min-h-11 text-gold">Send verification email</button></div> : null}
-          {notice ? <p role="status">{notice}</p> : null}
-          {error ? <p role="alert" className="text-sm text-heat">{error}</p> : null}
-          <div className="flex flex-wrap gap-3">
-            {user.admin ? null : user.billing_available ? (
-              <button
-                type="button"
-                onClick={openPortal}
-                disabled={pending}
-                className="inline-flex min-h-11 items-center bg-gold px-4 font-display text-xl uppercase tracking-wide text-ink-950 disabled:opacity-60"
-              >
-                Billing
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={startCheckout}
-                disabled={pending}
-                className="inline-flex min-h-11 items-center bg-gold px-4 font-display text-xl uppercase tracking-wide text-ink-950 disabled:opacity-60"
-              >
-                Subscribe — $19.99
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={logout}
-              className="inline-flex min-h-11 items-center px-4 font-display text-xl uppercase tracking-wide text-paper"
-            >
-              Log out
-            </button>
-          </div>
-          <details className="border-t border-white/10 pt-4 text-sm"><summary className="cursor-pointer text-mute">Delete account</summary>
-            <p className="mt-3">This removes your login and contact details. Billing audit records remain. Cancel any renewing subscription in billing first.</p>
-            <form onSubmit={(event) => { event.preventDefault(); accountAction("delete"); }} className="mt-3 space-y-3">
-              <label className="block">Confirm your password<input className="field-input mt-2" type="password" required maxLength={200} autoComplete="current-password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} /></label>
-              <button type="submit" disabled={pending} className="min-h-11 border border-red-400 px-4 text-red-300">Permanently remove my account access</button>
+        <div className="space-y-4">
+          <section className="plate space-y-3 p-5">
+            <h2 className="font-display text-2xl uppercase">Membership</h2>
+            <p className="text-lg font-medium">{membership?.title}</p>
+            <p className="text-sm leading-relaxed text-mute">
+              {membership?.detail}
+            </p>
+          </section>
+          <section className="plate space-y-3 p-5">
+            <h2 className="font-display text-2xl uppercase">Email and security</h2>
+            <p className="break-all text-sm">{user.email}</p>
+            <p className="text-sm text-mute">{user.email_verified ? "Email verified" : "Email not verified"}</p>
+            {!user.email_verified && !user.admin ? <div className="space-y-2 text-sm"><p>Verify your email before choosing a membership.</p><button type="button" disabled={pending} onClick={() => accountAction("verification")} className="btn-primary">Send verification email</button></div> : null}
+            <div className="flex flex-wrap gap-3">
+              <Link href="/forgot" className="inline-flex min-h-11 items-center text-sm text-gold">Reset password</Link>
+              <button type="button" onClick={logout} disabled={pending} className="min-h-11 px-3 text-sm text-paper">Log out</button>
+            </div>
+          </section>
+          {!user.admin ? <section className="plate space-y-3 p-5">
+            <h2 className="font-display text-2xl uppercase">Billing</h2>
+            {membership?.canChoose ? <MembershipPrice /> : null}
+            {user.billing_available ? <p className="text-sm leading-relaxed text-mute">Review payments, renewal settings, and cancellation options in the billing portal.</p> : null}
+            <div className="flex flex-wrap gap-3">
+              {membership?.canChoose ? <button type="button" onClick={startCheckout} disabled={billingBusy || !user.email_verified} className="btn-primary">Choose membership</button> : null}
+              {user.billing_available ? <button type="button" onClick={openPortal} disabled={pending || confirmation === "checking"} className="btn-primary">Manage billing</button> : null}
+            </div>
+            {membership?.canChoose && !user.email_verified ? <p className="text-sm text-mute">Verify your email to continue to checkout.</p> : null}
+            {!membership?.canChoose && !user.billing_available ? <p className="text-sm text-mute">Billing details could not be confirmed. Refresh this page to check again.</p> : null}
+          </section> : null}
+          <details className="plate p-5 text-sm">
+            <summary className="min-h-11 cursor-pointer content-center font-medium">Delete account</summary>
+            <p className="mt-3 leading-relaxed text-mute">This removes your login and contact details. Billing audit records remain. Cancel any renewing subscription in Billing first.</p>
+            <form onSubmit={(event) => { event.preventDefault(); accountAction("delete"); }} className="mt-4 space-y-3">
+              <label className="block font-medium">Confirm your password<input className="field-input mt-2" type="password" required maxLength={200} autoComplete="current-password" value={deletePassword} onChange={event => setDeletePassword(event.target.value)} /></label>
+              <button type="submit" disabled={billingBusy} className="min-h-11 rounded border border-red-400 px-4 text-red-300 disabled:opacity-60">Permanently remove my account access</button>
             </form>
           </details>
         </div>

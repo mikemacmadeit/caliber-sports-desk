@@ -41,7 +41,7 @@ export function AnytimeTdRecordPanel({ league = "all" }: { league?: string }) {
     return () => ctrl.abort();
   }, [open, retry]);
 
-  return <details onToggle={event => setOpen(event.currentTarget.open)}><summary className="cursor-pointer font-display text-3xl uppercase tracking-wide text-gold">Season touchdown record</summary>{failed ? <p role="alert">Record unavailable. <button onClick={() => setRetry(n => n + 1)}>Retry</button></p> : open && !card ? <p role="status">Loading record…</p> : null}{open && card ? <AnytimeTdRecord rows={card.rows || []} takes={card.open_and_settled_takes || []} league={league} /> : null}</details>;
+  return <details onToggle={event => setOpen(event.currentTarget.open)}><summary className="cursor-pointer font-display text-3xl uppercase tracking-wide text-gold">Original pregame touchdown record</summary>{failed ? <p role="alert">Record unavailable. <button onClick={() => setRetry(n => n + 1)}>Retry</button></p> : open && !card ? <p role="status">Loading record…</p> : null}{open && card ? <AnytimeTdRecord rows={card.rows || []} takes={card.open_and_settled_takes || []} league={league} /> : null}</details>;
 }
 
 export function AnytimeTdRecord({
@@ -82,7 +82,7 @@ export function AnytimeTdRecord({
     <section className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/10 pb-2">
         <div>
-          <h2 className="font-display text-4xl uppercase leading-none tracking-wide">Original Desk record</h2>
+          <h2 className="font-display text-4xl uppercase leading-none tracking-wide">Original pregame picks</h2>
           <p className="mt-2 max-w-xl text-sm text-mute">
             Previously saved Desk picks, most recent game first. The combined-model replays above do not change this record.
           </p>
@@ -93,23 +93,14 @@ export function AnytimeTdRecord({
       </div>
 
       {gradedCount > 0 ? (
-        <div className="grid gap-3 sm:grid-cols-3">
-          <RecordStat label="Scored" value={String(wins)} hint={rate ? `${rate} of graded picks` : undefined} tone="gold" />
-          <RecordStat label="No touchdown" value={String(losses)} hint="The pick did not score" />
-          <RecordStat
-            label="Last result"
-            value={latest?.settlement === "win" ? "Scored" : "No score"}
-            hint={latest ? nameOf(latest) : undefined}
-            tone={latest?.settlement === "win" ? "gold" : undefined}
-          />
-        </div>
+        <p className="rounded-xl border border-white/15 p-3 text-sm"><span className="text-green-300">{wins} scored</span> · <span className="text-red-300">{losses} no touchdown</span>{rate ? ` · ${rate} of graded picks` : ""}{latest ? ` · Latest: ${nameOf(latest)} ${latest.settlement === "win" ? "scored" : "did not score"}` : ""}. Scorer outcomes, not a betting return.</p>
       ) : (
         <p className="plate px-5 py-6 text-sm text-mute">Results show up here after the games finish.</p>
       )}
 
       {ordered.length > 0 ? (
         <div className="space-y-2">
-          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">Oldest to newest</p>
+          <p className="font-mono text-xs uppercase tracking-wide text-mute">Oldest to newest</p>
           <ol className="flex flex-wrap gap-1.5" aria-label="Graded picks, oldest to newest">
             {oldestFirst.map((row) => {
               const hit = row.settlement === "win";
@@ -145,7 +136,7 @@ export function AnytimeTdRecord({
           <article key={slate.key} className="plate overflow-hidden">
             <header className="flex flex-wrap items-end justify-between gap-2 border-b border-white/10 px-4 py-3">
               <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+                <p className="font-mono text-xs uppercase tracking-wide text-mute">
                   {league === "all" && slate.league ? `${leagueName(slate.league)} · ` : ""}
                   {slate.week != null ? `Week ${slate.week} · ` : ""}
                   {slate.label}
@@ -181,7 +172,7 @@ function TakeRow({ row, showLeague }: { row: AtdTake; showLeague: boolean }) {
           className={
             hit
               ? "bg-gold px-2 py-1 font-display text-lg uppercase leading-none tracking-wide text-ink-950"
-              : "px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] text-heat"
+              : "px-2 py-1 font-mono text-xs uppercase tracking-[0.14em] text-heat"
           }
         >
           {hit ? "TD" : "Miss"}
@@ -190,7 +181,7 @@ function TakeRow({ row, showLeague }: { row: AtdTake; showLeague: boolean }) {
           <span className={`block truncate font-display text-2xl uppercase leading-none tracking-wide ${hit ? "text-paper" : "text-paper/70"}`}>
             {nameOf(row)}
           </span>
-          <span className="mt-1 block truncate font-mono text-[10px] uppercase tracking-[0.16em] text-mute">
+          <span className="mt-1 block truncate font-mono text-xs uppercase tracking-wide text-mute">
             {showLeague ? `${leagueName(row.league_id)} · ` : ""}
             {row.kickoff_utc ? `${kickoffParts(row.kickoff_utc).time} · ` : ""}
             {clubs}
@@ -218,34 +209,13 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
-      className={`px-3 py-1.5 font-display text-lg uppercase tracking-wide ${
+      aria-pressed={active}
+      className={`inline-flex min-h-11 items-center rounded px-3 py-2 font-display text-lg uppercase tracking-wide ${
         active ? "bg-gold text-ink-950" : "border border-white/15 text-mute hover:text-paper"
       }`}
     >
       {children}
     </button>
-  );
-}
-
-function RecordStat({
-  label,
-  value,
-  hint,
-  tone,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  tone?: "gold";
-}) {
-  return (
-    <div className="plate px-4 py-4">
-      <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-mute">{label}</p>
-      <p className={`mt-2 font-display text-4xl uppercase leading-none tracking-wide sm:text-5xl ${tone === "gold" ? "text-gold" : "text-paper"}`}>
-        {value}
-      </p>
-      {hint ? <p className="mt-2 truncate font-mono text-[10px] uppercase tracking-[0.16em] text-mute">{hint}</p> : null}
-    </div>
   );
 }
 

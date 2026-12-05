@@ -57,11 +57,11 @@ export default async function AnytimeTdPage({
   const upcoming = (days?.dates || []).filter((d) => d >= selected).slice(0, 5);
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-6">
       <PageHeader
         kicker={days && selected === days.today ? `Today · ${dayParts(selected).monthDay}` : dayParts(selected).monthDay}
         title="Anytime TD"
-        lede="Combined-model picks and results for the selected day. Replays are separate from the original pregame record."
+        lede="Main scorers and alternatives, with the reasons behind each selection."
         accent="flare"
         action={
           <LeagueToggle

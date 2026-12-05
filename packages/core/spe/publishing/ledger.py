@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from collections import defaultdict
 from pathlib import Path
@@ -146,7 +147,7 @@ def _game_already_published(db, game_id: str) -> bool:
 
 
 SLATE = ZoneInfo("America/Chicago")
-_MARKET_ORDER = {"point_spread": 0, "anytime_td": 1, "anytime_td_secondary": 2, "receptions": 3, "rushing_yards": 4, "receiving_yards": 5}
+_MARKET_ORDER = {"point_spread": 0, "moneyline": 1, "anytime_td": 2, "anytime_td_secondary": 3, "receptions": 4, "rushing_yards": 5, "receiving_yards": 6}
 
 
 def slate_dates(db, month=None) -> list[str]:
@@ -226,7 +227,7 @@ def ledger_day(db, date: str, league: str | None = None) -> dict[str, Any]:
     rows = _ledger_rows([], [], props + ats + _replay_scorers(db, date, league))
     saved = _saved_card(date, league)
     if saved:
-        rows = _merge_saved(rows, saved["rows"])
+        rows = _merge_saved(rows, saved["rows"], team_aliases=_ledger_team_aliases(db))
         return {"date": date, "timezone": "America/Chicago", "league": league or "all",
                 "rows": rows, "summary": _ledger_summary(rows), "record_status": "saved_pregame"}
     if not rows:
@@ -267,7 +268,7 @@ def ledger_year(db, year: int, league: str | None = None) -> dict[str, Any]:
         days += 1
         rows.extend(day_rows)
     summary = _ledger_summary(rows)
-    labels = [("point_spread", "Spreads"), ("anytime_td", "Anytime TD"), ("receptions", "Receptions"),
+    labels = [("point_spread", "Spreads"), ("moneyline", "Moneyline"), ("anytime_td", "Anytime TD"), ("receptions", "Receptions"),
               ("rushing_yards", "Rushing yards"), ("receiving_yards", "Receiving yards")]
     markets = []
     for market, label in labels:
@@ -279,39 +280,123 @@ def ledger_year(db, year: int, league: str | None = None) -> dict[str, Any]:
     return {"year": str(year), "days": days, **summary, "priced": summary["priced_bets"], "markets": markets}
 
 
-def _merge_saved(live: list[dict[str, Any]], saved: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep a database pick, fill a missing price from the saved card, and add a pick the database dropped."""
+def _merge_saved(live: list[dict[str, Any]], saved: list[dict[str, Any]], *, team_aliases=None) -> list[dict[str, Any]]:
+    """Match IDs first, then a positive market identity; preserve database corrections."""
+    aliases = team_aliases if team_aliases is not None else _ledger_team_aliases()
     merged = [dict(row) for row in live]
-    index: dict[tuple[str, str], int] = {}
+    ids, markets = defaultdict(set), defaultdict(set)
+
+    def remember(row, slot):
+        if row.get("pick_id"):
+            ids[str(row["pick_id"])].add(slot)
+        key = _pick_key(row, aliases)
+        if key is not None:
+            markets[key].add(slot)
+
+    def compatible(left, right):
+        # Even a reused/bad source ID cannot combine known different events or players.
+        return all(not left.get(field) or not right.get(field) or left[field] == right[field]
+                   for field in ("game_id", "league_id", "market_id", "player_id"))
+
     for i, row in enumerate(merged):
-        index.setdefault(_pick_key(row), i)
+        remember(row, i)
     for row in saved:
-        key = _pick_key(row)
-        slot = index.get(key)
+        key = _pick_key(row, aliases)
+        exact = {i for i in ids.get(str(row.get("pick_id") or ""), ()) if compatible(merged[i], row)}
+        candidates = exact or {i for i in markets.get(key, ()) if compatible(merged[i], row)}
+        # Ambiguity is not permission to drop a saved selection.
+        slot = next(iter(candidates)) if len(candidates) == 1 else None
         if slot is None:
-            index[key] = len(merged)
+            remember(row, len(merged))
             merged.append(dict(row))
             continue
         current = merged[slot]
-        if current.get("units") is None and row.get("units") is not None:
-            current["units"] = row["units"]
-        if not _detail_has_price(current.get("detail")) and _detail_has_price(row.get("detail")):
-            current["detail"] = row["detail"]
-        if current.get("result") in {None, "", "pending"} and row.get("result") not in {None, "", "pending"}:
-            current["result"] = row["result"]
+        if row.get("pick_id"):
+            ids[str(row["pick_id"])].add(slot)
+        # A corrected label can share a pick ID, but an older, different line
+        # cannot supply its price. Known team-name aliases with the same line can.
+        same_market = key is not None and key == _pick_key(current, aliases)
+        price = _recorded_price(current)
+        saved_price = _recorded_price(row) if same_market else None
+        if price is None and saved_price is not None:
+            price = saved_price
+            current["book_price"] = price
+            current["detail"] = " · ".join(part for part in (
+                str(current.get("detail") or ""), f"{price:+d}") if part)
+        if current.get("result") in {None, "", "pending", "void"}:
+            current["units"] = None
+        elif current.get("units") is None:
+            current["units"] = _units(current.get("result"), price)
     merged.sort(key=lambda row: (str(row.get("kickoff_utc") or ""), _MARKET_ORDER.get(str(row.get("market_id")), 9), str(row.get("sentence") or "")))
     return merged
 
 
-def _pick_key(row: dict[str, Any]) -> tuple[str, str]:
+def _ledger_team_aliases(db=None):
+    """Exact, league-scoped known names/IDs. Ambiguous abbreviations remain unresolved."""
+    from spe.ingest.canonical import NFL_TEAM_NAMES
+    from spe.integrity.assignments import canonical_team_map
+    from spe.db.models import Team
+
+    targets = defaultdict(set)
+    nfl_codes = {"LA": "LAR", "JAC": "JAX", "WSH": "WAS", "OAK": "LV", "SD": "LAC", "STL": "LAR"}
+
+    def add(league, value, canonical):
+        text = " ".join(str(value or "").casefold().split())
+        if text:
+            targets[(league, text)].add(canonical)
+
+    for code, name in NFL_TEAM_NAMES.items():
+        canonical = "nfl:" + nfl_codes.get(code, code)
+        for value in (code, "nfl:" + code, name):
+            add("nfl", value, canonical)
+    teams = db.query(Team).all() if db is not None else []
+    canonical = canonical_team_map(teams)
+    for team in teams:
+        team_id = canonical.get(team.team_id, team.team_id)
+        if team.league_id == "nfl" and team.abbreviation in NFL_TEAM_NAMES:
+            team_id = "nfl:" + nfl_codes.get(team.abbreviation, team.abbreviation)
+        for value in (team.team_id, team.name, team.abbreviation):
+            add(team.league_id, value, team_id)
+        for alias in team.aliases or []:
+            if isinstance(alias, str):
+                add(team.league_id, alias, team_id)
+            elif isinstance(alias, dict):
+                for field in ("name", "displayName", "display_name", "abbreviation", "team_id"):
+                    add(team.league_id, alias.get(field), team_id)
+    return {key: next(iter(values)) for key, values in targets.items() if len(values) == 1}
+
+
+def _pick_key(row: dict[str, Any], team_aliases=None) -> tuple[str, ...] | None:
     sentence = " ".join(str(row.get("sentence") or "").casefold().split())
-    if sentence:
-        return (str(row.get("market_id") or ""), sentence)
-    return ("id", str(row.get("pick_id") or ""))
+    game = str(row.get("game_id") or "")
+    kickoff = as_utc(row.get("kickoff_utc"))
+    event = game or (kickoff.isoformat() if kickoff else "")
+    league, market = str(row.get("league_id") or ""), str(row.get("market_id") or "")
+    if not sentence or not event or not market:
+        return None
+    if market == "point_spread":
+        from decimal import Decimal
+        parsed = re.fullmatch(r"(.+?)\s+([+-]\d+(?:\.\d+)?)", sentence)
+        if parsed:
+            aliases = team_aliases if team_aliases is not None else _ledger_team_aliases()
+            team = aliases.get((league, parsed[1]))
+            if team:
+                line = Decimal(parsed[2]).normalize()
+                return (league, event, market, team, str(line if line else Decimal(0)))
+        # An unknown team alias must not collapse onto another team by inference.
+    return (league, event, market, sentence)
 
 
-def _detail_has_price(detail: Any) -> bool:
-    return any(ch.isdigit() for ch in str(detail or ""))
+def _recorded_price(row: dict[str, Any]) -> int | None:
+    if _has_price(row.get("book_price")):
+        return int(row["book_price"])
+    # Legacy cards stored a quote as its own detail segment. Scores, actuals,
+    # spread lines and other numbers are not sportsbook prices.
+    for part in str(row.get("detail") or "").split("·"):
+        text = part.strip()
+        if re.fullmatch(r"[+-]\d{3,6}", text) and _has_price(int(text)):
+            return int(text)
+    return None
 
 
 def _ledger_days(db, dates, league):
@@ -358,11 +443,12 @@ def _ledger_range(db, dates, league):
         _refresh_card_grades(db, combined)
     now = datetime.now(UTC)
     result = {}
+    team_aliases = _ledger_team_aliases(db)
     for day in dates:
         card = _withhold_current_absences(db, cards[day], now) if day in cards else {}
         rows = _ledger_rows([], [], published[day] + spreads[day] + _scorer_rows(card))
         saved = _saved_card(day, league)
-        result[day] = _merge_saved(rows, saved["rows"]) if saved else rows
+        result[day] = _merge_saved(rows, saved["rows"], team_aliases=team_aliases) if saved else rows
     return result
 
 
@@ -393,6 +479,7 @@ def _scorer_rows(payload):
                 "market_id": "anytime_td",
                 "league_id": row.get("league_id"),
                 "player_name": name,
+            "player_id": row.get("player_id"),
                 "sentence": f"{name} anytime touchdown",
                 "bookmaker": row.get("bookmaker"),
                 "book_price": row.get("book_price"),
@@ -420,7 +507,7 @@ def _recommended_scorers(row):
         result = 'pending'
     return [{'pick_id':f"{row['game_id']}:anytime_td_recommended:{choice['player_id']}",
              'game_id':row['game_id'], 'market_id':'anytime_td', 'league_id':row.get('league_id'),
-             'player_name':choice['name'], 'sentence':f"{choice['name']} anytime touchdown",
+             'player_name':choice['name'], 'player_id':choice['player_id'], 'sentence':f"{choice['name']} anytime touchdown",
              'bookmaker':choice.get('bookmaker'), 'book_price':choice.get('american'),
              'stake':True, 'result':result, 'kickoff_utc':row.get('kickoff_utc')}]
 
@@ -443,6 +530,7 @@ def _secondary_scorers(row: dict[str, Any]) -> list[dict[str, Any]]:
             "market_id": "anytime_td",
             "league_id": row.get("league_id"),
             "player_name": name,
+            "player_id": alt.get("player_id"),
             "sentence": f"{name} anytime touchdown",
             "bookmaker": alt.get("bookmaker"),
             "book_price": price,
@@ -501,10 +589,12 @@ def _ledger_rows(spreads: list[dict[str, Any]], prices: list[dict[str, Any]], pu
             {
                 "pick_id": f"{row.get('game_id')}:spread",
                 "game_id": row.get("game_id"),
+                **({"player_id": row["player_id"]} if row.get("player_id") else {}),
                 "market_id": "point_spread",
                 "league_id": row.get("league_id") or "",
                 "sentence": row.get("ats_pick_label") or "Spread",
                 "detail": " · ".join(part for part in (matchup, price_text, final) if part),
+                "book_price": price,
                 "result": _ledger_mark(row.get("ats_pick_result")),
                 "kickoff_utc": row.get("kickoff_utc"),
                 "units": _units(row.get("ats_pick_result"), price),
@@ -519,10 +609,12 @@ def _ledger_rows(spreads: list[dict[str, Any]], prices: list[dict[str, Any]], pu
             {
                 "pick_id": str(row.get("outcome_id") or f"{row.get('game_id')}:{row.get('market_id')}:{row.get('player_id')}"),
                 "game_id": row.get("game_id"),
+                **({"player_id": row["player_id"]} if row.get("player_id") else {}),
                 "market_id": row.get("market_id"),
                 "league_id": row.get("league_id") or "",
                 "sentence": row.get("pick") or row.get("player_name") or "Prop",
                 "detail": " · ".join(part for part in (row.get("bookmaker"), price_text, actual_text) if part),
+                "book_price": price,
                 "result": _ledger_mark(row.get("result")),
                 "kickoff_utc": row.get("kickoff_utc"),
                 "units": _units(row.get("result"), price),
@@ -540,10 +632,12 @@ def _ledger_rows(spreads: list[dict[str, Any]], prices: list[dict[str, Any]], pu
             {
                 "pick_id": row.get("pick_id"),
                 "game_id": row.get("game_id"),
+                **({"player_id": row["player_id"]} if row.get("player_id") else {}),
                 "market_id": row.get("market_id") or "anytime_td",
                 "league_id": row.get("league_id") or "",
                 "sentence": row.get("sentence") or row.get("player_name") or "Anytime touchdown",
                 "detail": " · ".join(part for part in (row.get("bookmaker"), price_text, actual_text) if part),
+                "book_price": price,
                 "result": result,
                 "kickoff_utc": row.get("kickoff_utc"),
                 "units": units,

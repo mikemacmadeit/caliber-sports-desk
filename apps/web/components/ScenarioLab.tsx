@@ -31,6 +31,10 @@ type SimulationDetail = {
     max_td_mc_se?: number;
     target_se?: number;
   };
+  provenance?: {
+    market_context?: { home_implied_points?: number | null; away_implied_points?: number | null };
+    captured_at?: string;
+  };
   note?: string;
   disclaimer?: string;
 };
@@ -103,60 +107,45 @@ export function ScenarioLab({ games }: { games: SlateGame[] }) {
 
   return (
     <div className="plate p-5 md:p-6">
-      <p className="mb-4 font-mono text-[10px] uppercase tracking-[0.16em] text-mute">
+      <p className="mb-4 font-mono text-xs uppercase tracking-[0.16em] text-mute">
         {note?.headline
           ? `Research signal stays speculative unless a sourced number validates it. ${note.headline}`
           : "A research scenario does not replace the official call."}
       </p>
-      <fieldset disabled={busy} onChange={() => { setResult(null); setError(""); }} className="grid gap-4 md:grid-cols-3">
-        <label className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">
+      <p className="mb-5 text-sm leading-relaxed text-mute">Baseline: the saved pregame team scoring expectations. Leave either score blank to keep its baseline. The saved values and your changes are shown together after a simulation; the original picks are unchanged.</p>
+      <fieldset disabled={busy} onChange={() => { setResult(null); setError(""); }} className="grid gap-4 sm:grid-cols-2">
+        <legend className="sr-only">Simulation settings</legend>
+        <label className="block text-sm font-medium text-paper">
+          Find a team
+          <input className="field-input mt-2" type="search" value={gameQuery} placeholder="Team name" onChange={(e) => { setGameQuery(e.target.value); setGameId(""); setHomePoints(""); setAwayPoints(""); }} />
+        </label>
+        <label className="block text-sm font-medium text-paper">
           Game
-          <input
-            className="field-input mt-2"
-            value={gameQuery}
-            placeholder="Find a team"
-            onChange={(e) => { setGameQuery(e.target.value); setGameId(""); }}
-          />
-          <select
-            className="field-input mt-2"
-            value={gameId}
-            onChange={(e) => setGameId(e.target.value)}
-          >
+          <select className="field-input mt-2" value={gameId} onChange={(e) => { setGameId(e.target.value); setHomePoints(""); setAwayPoints(""); }}>
             <option value="">{gameChoices.length ? "Select a game" : "No matching games"}</option>
-            {gameChoices.map((g) => (
-              <option key={g.game_id} value={g.game_id}>
-                {g.away.abbreviation} @ {g.home.abbreviation} ({g.league_id.toUpperCase()})
-              </option>
-            ))}
+            {gameChoices.map((g) => <option key={g.game_id} value={g.game_id}>{g.away.name} at {g.home.name} ({g.league_id === "fbs" ? "College" : g.league_id.toUpperCase()})</option>)}
           </select>
         </label>
-        <label className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">
-          How many simulations
-          <input
-            type="number"
-            className="field-input mt-2 font-mono"
-            value={draws}
-            min={1000}
-            max={50000}
-            onChange={(e) => setDraws(Number(e.target.value))}
-          />
+        <label className="block text-sm font-medium text-paper">
+          {selected?.home.name ?? "Home team"} expected points
+          <input type="number" min={1} max={75} step="any" className="field-input mt-2 font-mono" value={homePoints} onChange={(e) => setHomePoints(e.target.value)} placeholder="Use saved baseline" />
         </label>
-        <label className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">
-          Home expected points
-          <input type="number" min={1} max={75} className="field-input mt-2 font-mono"
-            value={homePoints} onChange={(e) => setHomePoints(e.target.value)} placeholder="Saved team expectation" />
+        <label className="block text-sm font-medium text-paper">
+          {selected?.away.name ?? "Away team"} expected points
+          <input type="number" min={1} max={75} step="any" className="field-input mt-2 font-mono" value={awayPoints} onChange={(e) => setAwayPoints(e.target.value)} placeholder="Use saved baseline" />
         </label>
-        <label className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">
-          Away expected points
-          <input type="number" min={1} max={75} className="field-input mt-2 font-mono"
-            value={awayPoints} onChange={(e) => setAwayPoints(e.target.value)} placeholder="Saved team expectation" />
+        <label className="block text-sm font-medium text-paper">
+          Number of simulated games
+          <input type="number" className="field-input mt-2 font-mono" value={draws} min={1000} max={50000} step={1} onChange={(e) => setDraws(Number(e.target.value))} aria-describedby="simulation-count-help" />
+          <span id="simulation-count-help" className="mt-2 block text-sm font-normal text-mute">1,000 to 50,000 runs.</span>
         </label>
       </fieldset>
-      <button onClick={run} disabled={busy || !gameId} className="btn-primary mt-5">
-        {busy ? "Simulating…" : "Run the draws"}
-      </button>
+      <div className="mt-5 flex flex-wrap gap-3">
+        <button type="button" onClick={run} disabled={busy || !gameId} className="btn-primary">{busy ? "Simulating..." : "Run simulation"}</button>
+        <button type="button" disabled={busy} onClick={() => { setHomePoints(""); setAwayPoints(""); setDraws(10000); setResult(null); setError(""); }} className="min-h-11 px-3 text-sm text-gold">Reset to baseline</button>
+      </div>
       {error && (
-        <p className="mt-5 border border-heat/40 bg-ink-950 px-4 py-3 text-sm text-heat">{error}</p>
+        <p role="alert" className="mt-5 border border-heat/40 bg-ink-950 px-4 py-3 text-sm text-heat">{error}</p>
       )}
       {result && <ScenarioResults result={result} fallbackGame={selected} />}
     </div>
@@ -178,6 +167,11 @@ function ScenarioResults({
   const awayName = detail.matchup?.away_name ?? fallbackGame?.away.name ?? away;
   const homeName = detail.matchup?.home_name ?? fallbackGame?.home.name ?? home;
   const scores = detail.summary?.score_quantiles;
+  const baseline = detail.provenance?.market_context;
+  const expectedScores = [
+    { team: homeName, saved: baseline?.home_implied_points, changed: detail.overrides?.home_points },
+    { team: awayName, saved: baseline?.away_implied_points, changed: detail.overrides?.away_points },
+  ];
   const anytime = (detail.summary?.anytime_td ?? [])
     .filter((row) => row.probability > 0)
     .slice(0, 8);
@@ -187,9 +181,9 @@ function ScenarioResults({
     detail.convergence.max_td_mc_se <= detail.convergence.target_se;
 
   return (
-    <div className="mt-6 space-y-5 border-t border-white/10 pt-5">
+    <div aria-live="polite" className="mt-6 space-y-5 border-t border-white/10 pt-5">
       <div>
-        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">What we ran</p>
+        <p className="text-sm font-medium text-paper">What we ran</p>
         <h3 className="mt-1 font-display text-3xl uppercase leading-none text-paper">
           {away} @ {home}
         </h3>
@@ -206,14 +200,31 @@ function ScenarioResults({
         )}
       </div>
 
+      <section className="space-y-3" aria-label="Baseline and scenario comparison">
+        <h3 className="text-base font-medium">Expected points: baseline and scenario</h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {expectedScores.map(({ team, saved, changed }) => {
+            const original = typeof saved === "number" && Number.isFinite(saved) ? saved : null;
+            const scenario = typeof changed === "number" && Number.isFinite(changed) ? changed : original;
+            return <div key={team} className="rounded border border-white/10 p-4">
+              <h4 className="font-medium">{team}</h4>
+              <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                <div><dt className="text-mute">Saved baseline</dt><dd className="mt-1 font-mono">{original == null ? "Unavailable" : original.toFixed(1)}</dd></div>
+                <div><dt className="text-mute">Scenario</dt><dd className="mt-1 font-mono text-gold">{scenario == null ? "Unavailable" : scenario.toFixed(1)}</dd></div>
+              </dl>
+              {original != null && scenario != null ? <p className="mt-3 text-sm text-mute">{scenario === original ? "Baseline unchanged" : `${scenario > original ? "+" : ""}${(scenario - original).toFixed(1)} points from baseline`}</p> : <p className="mt-3 text-sm text-mute">The response did not include a saved baseline for comparison.</p>}
+            </div>;
+          })}
+        </div>
+      </section>
       <div className="grid gap-3 md:grid-cols-3">
         <Stat
-          label={`${home} typical score`}
+          label={`${homeName} simulated score`}
           value={scoreBand(scores?.home)}
           hint="Middle half of simulated finals"
         />
         <Stat
-          label={`${away} typical score`}
+          label={`${awayName} simulated score`}
           value={scoreBand(scores?.away)}
           hint="Middle half of simulated finals"
         />
@@ -229,7 +240,7 @@ function ScenarioResults({
       </div>
 
       <div>
-        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">
+        <p className="text-sm font-medium text-paper">
           Anytime touchdown chances
         </p>
         {anytime.length === 0 ? (
@@ -271,7 +282,7 @@ function scoreBand(values?: number[]): string {
 function Stat({ label, value, hint }: { label: string; value: string; hint: string }) {
   return (
     <div className="border border-white/10 bg-ink-950 px-4 py-3">
-      <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">{label}</div>
+      <div className="text-sm font-medium text-paper">{label}</div>
       <div className="mt-1 font-display text-4xl uppercase leading-none text-gold">{value}</div>
       <div className="mt-2 text-xs leading-relaxed text-mute">{hint}</div>
     </div>

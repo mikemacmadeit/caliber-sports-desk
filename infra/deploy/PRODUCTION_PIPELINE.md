@@ -8,13 +8,13 @@ Settlement uses explicit market-specific ESPN summary results. Return touchdowns
 
 ## Release and first run
 
-1. Review and merge the code, then deploy API and workers together. Existing tables are retained; run `python -m spe.db.release` as the API pre-deploy command. Production `init_db` verifies Alembic revision `20261116_04` and never performs ad hoc schema changes. Take a database backup before production rollout and verify it is restorable.
+1. Review and merge the code, then deploy API and workers together. Existing tables are retained; run `python -m spe.db.release` as the API pre-deploy command. Production `init_db` verifies Alembic revision `20261205_05` and never performs ad hoc schema changes. Take a database backup before production rollout and verify it is restorable.
 2. For the existing Michael workspace, use `infra/deploy/render-production-jobs.yaml` with existing-resource adoption. It targets `caliber-hourly` and `caliber-scoreboard`, includes `caliber-inputs` and `caliber-touchdowns`, and references the existing `caliber-db-xtkn` database and `caliber-api-xtkn` credential values without copying secrets into Git. The API stays on its existing service and deploys from master. Do not create duplicate API/database resources from the generic root template. For a new independent installation, provision the API/database with `render.yaml`, then adapt the production jobs file to those resource names. Keep the existing `caliber-hourly` service name so the old hourly job is updated, rather than accidentally leaving duplicate odds jobs enabled. Set `ODDS_API_KEY` on the odds job, `API_SPORTS_KEY` and an identifying `NWS_USER_AGENT` on the input job. `API_SPORTS_KEY` is absent in the current cloud API settings, so job creation deliberately does not depend on copying it. This optional paid college injury source can remain unavailable without failing successful free-source refreshes. Its missing coverage stays explicit; it never means a player is healthy. All Render jobs and the API must use the same private/internal Postgres connection string. Do not use the external hostname for same-region workers.
 3. Run each lane once in the deployed environment:
    - `python -m worker.supervise --lane inputs --timeout 720`
-   - `python -m worker.supervise --lane odds --timeout 240`
+   - `python -m worker.supervise --lane odds --timeout 3600`
    - `python -m worker.supervise --lane settlement --timeout 720`
-   - `python -m worker.supervise --lane touchdowns --timeout 240`
+   - `python -m worker.supervise --lane touchdowns --timeout 720`
 4. Verify `/v1/operations/status`, `/v1/props/picks`, and `/v1/published/history`. Empty published history is expected initially; no historical picks are backfilled as if published live. The research boards warm into Postgres on the first odds cycle. Production requests never rebuild heavy boards or silently serve baked JSON caches.
 5. Keep `/health` as process liveness. Configure an external HTTP uptime monitor against `/ready`, which returns 503 for missing, failed, or overdue jobs. The in-app banner surfaces these failures; external email/SMS delivery requires configuring the hosting/monitoring destination.
 
@@ -29,7 +29,7 @@ Failed fetches remain visible and are revisited on a later sweep. See
 [RELEASE_READINESS.md](RELEASE_READINESS.md) for recovery and release checks.
 
 - Odds, forecasts, boards and publication: every 5 minutes. The Odds API's existing adaptive polling and daily credit budget still apply. A budget stop is a visible degraded run; the budget is not increased automatically.
-- TD picks and simulations: every 5 minutes on the separate touchdown lane.
+- TD picks and simulations: every 30 minutes, at minute 4 and 34, matching the checked-in separate touchdown-lane schedule. Confirm the actual hosted schedule before release.
 - NFL/FBS availability and weather: every 15 minutes. A missing key or blocked plan stays visible and never means healthy.
 - Scores, published box results, research and published settlement: every 15 minutes.
 - Postgres advisory locks prevent overlapping copies of each lane. Failed steps roll back their work and record failure separately. Process crashes leave a running heartbeat that becomes overdue. Worker failure exits nonzero for hosting alerts.
@@ -45,3 +45,5 @@ Fonts are bundled from pinned Fontsource packages so builds do not rely on Googl
 ## Release verification
 
 Verify the exact Git commit on the API, all four worker services, and the published Netlify deploy. Passing CI is required, but does not prove an auto-deploy hook fired. If a hook fails, disable automatic deployment before triggering a manual deployment, then restore the setting. Check actual completed job records and `/ready` after rollout; a green deploy alone does not verify data refreshes. Do not alter saved selections or retrospectively replace losses during a release.
+
+See [Operations checks](OPERATIONS_CHECKS.md) for bounded readiness probes, retained-backup verification, disposable API/worker overlap and the evidence still required from hosting.

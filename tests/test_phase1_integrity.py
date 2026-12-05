@@ -171,6 +171,62 @@ def test_same_clubs_under_different_ids_are_one_game(db):
     assert [game.game_id for game in listed] == ["nfl:2026_13_KC_LA"]
 
 
+def test_unrelated_tbd_games_on_one_day_are_not_merged(db):
+    _base(db)
+    kick = datetime(2026, 12, 5, 0, 0, tzinfo=UTC)
+    db.add_all(
+        [
+            Team(team_id="fbs:9001", league_id="nfl", name="TBD", abbreviation="TBD"),
+            Team(team_id="fbs:9002", league_id="nfl", name="TBD", abbreviation="TBD"),
+            Team(team_id="fbs:9003", league_id="nfl", name="TBD", abbreviation="TBD"),
+            Team(team_id="fbs:9004", league_id="nfl", name="TBD", abbreviation="TBD"),
+        ]
+    )
+    db.flush()
+    db.add_all(
+        [
+            Game(
+                game_id="espn:fbs:1",
+                season_id="nfl-2026",
+                league_id="nfl",
+                home_team_id="fbs:9001",
+                away_team_id="fbs:9002",
+                kickoff_utc=kick,
+                venue_id="v1",
+                data_tier="upcoming",
+                status="scheduled",
+                week=13,
+            ),
+            Game(
+                game_id="espn:fbs:2",
+                season_id="nfl-2026",
+                league_id="nfl",
+                home_team_id="fbs:9003",
+                away_team_id="fbs:9004",
+                kickoff_utc=kick,
+                venue_id="v1",
+                data_tier="upcoming",
+                status="scheduled",
+                week=13,
+            ),
+        ]
+    )
+    db.commit()
+    assert find_duplicate_groups(db, upcoming_only=True) == []
+
+
+def test_board_rows_with_tbd_clubs_stay_separate():
+    rows = collapse_board_rows(
+        [
+            {"game_id": "espn:fbs:1", "league_id": "fbs", "kickoff_utc": "2026-12-05T00:00:00+00:00",
+             "home_team": "TBD", "away_team": "TBD", "home_record": "", "away_record": ""},
+            {"game_id": "espn:fbs:2", "league_id": "fbs", "kickoff_utc": "2026-12-05T00:00:00+00:00",
+             "home_team": "TBD", "away_team": "TBD", "home_record": "", "away_record": ""},
+        ]
+    )
+    assert {row["game_id"] for row in rows} == {"espn:fbs:1", "espn:fbs:2"}
+
+
 def test_one_board_row_keeps_the_real_record_and_the_crest():
     rows = collapse_board_rows(
         [

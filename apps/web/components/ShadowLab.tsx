@@ -1,5 +1,4 @@
 import { AnytimeTdScorecard, type AtdScoreRow } from "@/components/AnytimeTdScorecard";
-import { PageHeader } from "@/components/PageHeader";
 import { LeagueBadge, RecChip } from "@/components/StatusChips";
 import { apiGet } from "@/lib/api";
 import { evPct, marketLabel, pct } from "@/lib/format";
@@ -129,37 +128,36 @@ type ShadowPayload = {
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="plate px-4 py-4">
-      <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-mute">{label}</div>
-      <div className="mt-2 truncate font-display text-4xl uppercase leading-none tracking-wide text-paper">{value}</div>
+      <div className="font-mono text-xs uppercase tracking-[0.22em] text-mute">{label}</div>
+      <div className={`mt-2 font-display uppercase leading-tight tracking-wide text-paper ${typeof value === "number" ? "text-4xl" : "text-2xl"}`}>{value}</div>
     </div>
   );
 }
 
 export async function ShadowLab() {
   const shadow = await apiGet<ShadowPayload>("/v1/shadow/track-record", 60000).catch(() => null);
+  if (!shadow) {
+    return <section className="plate space-y-3 p-5"><h2 className="font-display text-2xl uppercase">Model diagnostics unavailable</h2><p role="status" className="text-sm text-mute">The report could not be loaded. Activity and scores are unknown until the request succeeds.</p><a href="/data-quality" className="inline-flex min-h-11 items-center text-sm text-gold">Retry report</a></section>;
+  }
   const demo = await apiGet<{
     rows: DemoRow[];
     reviews?: Array<{ origin: string; suggested_experiment: string; applied: boolean }>;
     disclaimer: string;
-  }>("/v1/recommendations/history").catch(() => ({ rows: [] as DemoRow[], disclaimer: "" }));
-  const demoRows = (demo.rows || []).filter((row) => row.data_tier === "demo");
+  }>("/v1/recommendations/history").catch(() => null);
+  const demoRows = (demo?.rows || []).filter((row) => row.data_tier === "demo");
   const totals = shadow?.totals;
   const abstain = Object.entries(shadow?.abstain_reason_counts || {}).slice(0, 12);
 
   return (
     <div className="space-y-10">
-      <PageHeader
-        kicker="Model scores"
-        title="How the versions graded"
-        lede="Family scores, abstentions, and price freshness. The calls themselves live on the ledger, in the same words as the card."
-      />
+      <header><h2 className="font-display text-3xl uppercase">How the versions graded</h2><p className="mt-2 text-sm text-mute">Family scores, abstentions, and price freshness. The calls themselves live on the ledger, in the same words as the card.</p></header>
 
-      <AnytimeTdScorecard
+      {shadow.atd_scorecard ? <AnytimeTdScorecard
         title="Anytime TD score"
         rows={shadow?.atd_scorecard?.rows || []}
         note={shadow?.atd_scorecard?.note}
         showLedgerLink={false}
-      />
+      /> : <p className="text-sm text-mute">Anytime TD scorecard unavailable.</p>}
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/10 pb-2">
@@ -170,8 +168,8 @@ export async function ShadowLab() {
           </p>
         </div>
         <div className="plate overflow-x-auto">
-          <table className="w-full min-w-[820px] text-left text-sm">
-            <thead className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+          <details><summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium">Picks score details</summary><p className="px-4 pb-3 text-xs text-mute">Scroll horizontally to view all columns.</p><div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Diagnostic table"><table className="w-full min-w-[820px] text-left text-sm">
+            <thead className="font-mono text-xs uppercase tracking-[0.18em] text-mute">
               <tr className="border-b border-white/10 bg-black/30">
                 <th className="px-4 py-3 font-medium">League</th>
                 <th className="px-4 py-3 font-medium">Cohort</th>
@@ -186,7 +184,7 @@ export async function ShadowLab() {
               {Object.keys(shadow?.picks_scorecard?.buckets || {}).length === 0 ? (
                 <tr>
                   <td className="px-4 py-6 text-mute" colSpan={7}>
-                    No graded ATS picks yet.
+                    {shadow.picks_scorecard ? "No graded ATS picks yet." : "Picks scorecard unavailable."}
                   </td>
                 </tr>
               ) : (
@@ -200,10 +198,10 @@ export async function ShadowLab() {
                     <td className="px-4 py-3">
                       <LeagueBadge league={row.league_id} />
                     </td>
-                    <td className="px-4 py-3 font-mono text-[11px] uppercase tracking-wider">
+                    <td className="px-4 py-3 font-mono text-xs uppercase tracking-wider">
                       {row.cohort_version}
                     </td>
-                    <td className="px-4 py-3 font-mono text-[11px] uppercase tracking-wider">
+                    <td className="px-4 py-3 font-mono text-xs uppercase tracking-wider">
                       {row.eligibility}
                     </td>
                     <td className="px-4 py-3 font-mono">
@@ -223,20 +221,20 @@ export async function ShadowLab() {
                 ))
               )}
             </tbody>
-          </table>
+          </table></div></details>
         </div>
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Games monitored" value={totals?.games_monitored ?? 0} />
-        <Stat label="Shadow rows (raw)" value={totals?.predictions ?? 0} />
-        <Stat label="Unique outcomes" value={shadow?.independence?.unique_outcomes ?? 0} />
-        <Stat label="M3/M4 paired ticks" value={shadow?.independence?.m3_m4_paired_ticks ?? 0} />
-        <Stat label="Settled" value={totals?.settled ?? 0} />
-        <Stat label="Pending" value={totals?.pending ?? 0} />
-        <Stat label="Blend frozen" value={totals?.blend_v1_c_recent ?? 0} />
-        <Stat label="C_recent frozen" value={totals?.m5_c_recent ?? 0} />
-        <Stat label="Blocked settlements" value={totals?.blocked ?? 0} />
+        <Stat label="Games monitored" value={totals?.games_monitored ?? "Unavailable"} />
+        <Stat label="Shadow rows (raw)" value={totals?.predictions ?? "Unavailable"} />
+        <Stat label="Unique outcomes" value={shadow?.independence?.unique_outcomes ?? "Unavailable"} />
+        <Stat label="M3/M4 paired ticks" value={shadow?.independence?.m3_m4_paired_ticks ?? "Unavailable"} />
+        <Stat label="Settled" value={totals?.settled ?? "Unavailable"} />
+        <Stat label="Pending" value={totals?.pending ?? "Unavailable"} />
+        <Stat label="Blend frozen" value={totals?.blend_v1_c_recent ?? "Unavailable"} />
+        <Stat label="C_recent frozen" value={totals?.m5_c_recent ?? "Unavailable"} />
+        <Stat label="Blocked settlements" value={totals?.blocked ?? "Unavailable"} />
         <Stat label="Play enabled" value={shadow?.play_enabled ? "yes" : "no"} />
       </section>
       {shadow?.independence?.note ? (
@@ -248,11 +246,11 @@ export async function ShadowLab() {
           <h2 className="kicker mb-3">Injury coverage</h2>
           <ul className="space-y-2 text-sm">
             {Object.entries(shadow?.injury_coverage?.coverage_counts || {}).length === 0 ? (
-              <li className="text-mute">No upcoming-game coverage snapshot yet.</li>
+              <li className="text-mute">{shadow.injury_coverage ? "No upcoming-game coverage snapshot yet." : "Injury coverage report unavailable."}</li>
             ) : (
               Object.entries(shadow?.injury_coverage?.coverage_counts || {}).map(([code, count]) => (
                 <li key={code} className="flex justify-between gap-3 border-b border-white/5 py-1">
-                  <span className="font-mono text-[11px] uppercase tracking-wider text-mute">
+                  <span className="font-mono text-xs uppercase tracking-wider text-mute">
                     {code.replaceAll("_", " ")}
                   </span>
                   <span className="font-mono text-paper">{count}</span>
@@ -269,12 +267,12 @@ export async function ShadowLab() {
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div>
               <div className="kicker mb-1">Stale rows</div>
-              <div className="font-mono text-xl text-paper">{shadow?.odds_freshness?.stale_rows ?? 0}</div>
+              <div className="font-mono text-xl text-paper">{shadow?.odds_freshness?.stale_rows ?? "Unavailable"}</div>
             </div>
             <div>
               <div className="kicker mb-1">Near kickoff stale</div>
               <div className="font-mono text-xl text-paper">
-                {shadow?.odds_freshness?.near_kickoff_stale_rows ?? 0}
+                {shadow?.odds_freshness?.near_kickoff_stale_rows ?? "Unavailable"}
               </div>
             </div>
             <div>
@@ -310,11 +308,11 @@ export async function ShadowLab() {
           <div className="mb-3 grid grid-cols-2 gap-3 text-sm">
             <div>
               <div className="kicker mb-1">Recent runs</div>
-              <div className="font-mono text-xl text-paper">{shadow?.job_execution?.recent_runs ?? 0}</div>
+              <div className="font-mono text-xl text-paper">{shadow?.job_execution?.recent_runs ?? "Unavailable"}</div>
             </div>
             <div>
               <div className="kicker mb-1">Failures</div>
-              <div className="font-mono text-xl text-paper">{shadow?.job_execution?.failures ?? 0}</div>
+              <div className="font-mono text-xl text-paper">{shadow?.job_execution?.failures ?? "Unavailable"}</div>
             </div>
           </div>
           <p className="text-sm text-mute">
@@ -341,7 +339,7 @@ export async function ShadowLab() {
           <ul className="grid gap-2 sm:grid-cols-2">
             {abstain.map(([reason, count]) => (
               <li key={reason} className="flex items-center justify-between gap-3 border-b border-white/5 py-2 text-sm">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-mute">{reason.replaceAll("_", " ")}</span>
+                <span className="font-mono text-xs uppercase tracking-wider text-mute">{reason.replaceAll("_", " ")}</span>
                 <span className="font-mono text-paper">{count}</span>
               </li>
             ))}
@@ -356,8 +354,8 @@ export async function ShadowLab() {
             Settled shadow props only. Raw implied probability is shown separately from no-vig when both sides exist.
           </p>
         </div>
-        <table className="w-full min-w-[900px] text-left text-sm">
-          <thead className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+        <details><summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium">Market performance details</summary><p className="px-4 pb-3 text-xs text-mute">Scroll horizontally to view all columns.</p><div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Diagnostic table"><table className="w-full min-w-[900px] text-left text-sm">
+          <thead className="font-mono text-xs uppercase tracking-[0.18em] text-mute">
             <tr className="border-b border-white/10 bg-black/30">
               <th className="px-4 py-3 font-medium">League</th>
               <th className="px-4 py-3 font-medium">Market</th>
@@ -382,7 +380,7 @@ export async function ShadowLab() {
                   <td className="px-4 py-3">
                     <LeagueBadge league={row.league_id} />
                   </td>
-                  <td className="px-4 py-3 font-mono text-[11px] uppercase tracking-wider">
+                  <td className="px-4 py-3 font-mono text-xs uppercase tracking-wider">
                     {marketLabel(row.market_id)}
                   </td>
                   <td className="px-4 py-3 font-mono uppercase">{row.family}</td>
@@ -397,15 +395,15 @@ export async function ShadowLab() {
               ))
             )}
           </tbody>
-        </table>
+        </table></div></details>
       </section>
 
       <section className="plate overflow-x-auto">
         <div className="border-b border-white/10 px-4 py-3">
           <h2 className="kicker">Shadow predictions</h2>
         </div>
-        <table className="w-full min-w-[1100px] text-left text-sm">
-          <thead className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+        <details><summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium">Shadow prediction details</summary><p className="px-4 pb-3 text-xs text-mute">Scroll horizontally to view all columns.</p><div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Diagnostic table"><table className="w-full min-w-[1100px] text-left text-sm">
+          <thead className="font-mono text-xs uppercase tracking-[0.18em] text-mute">
             <tr className="border-b border-white/10 bg-black/30">
               <th className="px-4 py-3 font-medium">When</th>
               <th className="px-4 py-3 font-medium">Player</th>
@@ -428,7 +426,7 @@ export async function ShadowLab() {
             ) : (
               (shadow?.rows || []).slice(0, 100).map((row) => (
                 <tr key={row.shadow_id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
-                  <td className="px-4 py-3 font-mono text-[11px] uppercase tracking-wider text-mute">
+                  <td className="px-4 py-3 font-mono text-xs uppercase tracking-wider text-mute">
                     {new Date(row.forecast_as_of).toLocaleString("en-US", {
                       month: "short",
                       day: "numeric",
@@ -441,10 +439,10 @@ export async function ShadowLab() {
                       <LeagueBadge league={row.league_id} />
                       <span className="font-medium">{row.player || "—"}</span>
                     </div>
-                    <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">
+                    <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">
                       {marketLabel(row.market_id)}
                     </div>
-                    <div className="mt-1 max-w-[280px] truncate font-mono text-[10px] text-mute">
+                    <div className="mt-1 max-w-[280px] truncate font-mono text-xs text-mute">
                       {(row.abstain_reasons || []).slice(0, 3).join(" · ")}
                     </div>
                   </td>
@@ -457,8 +455,8 @@ export async function ShadowLab() {
                   <td className={`px-4 py-3 font-mono ${(row.expected_value ?? 0) < 0 ? "text-heat" : "text-gold"}`}>
                     {evPct(row.expected_value)}
                   </td>
-                  <td className="px-4 py-3 font-mono text-[11px] uppercase tracking-wider">{row.data_quality_status}</td>
-                  <td className="px-4 py-3 font-mono text-[11px] uppercase tracking-wider">
+                  <td className="px-4 py-3 font-mono text-xs uppercase tracking-wider">{row.data_quality_status}</td>
+                  <td className="px-4 py-3 font-mono text-xs uppercase tracking-wider">
                     {row.settlement}
                     {row.closing_line_value != null ? ` · CLV ${evPct(row.closing_line_value)}` : ""}
                   </td>
@@ -466,7 +464,7 @@ export async function ShadowLab() {
               ))
             )}
           </tbody>
-        </table>
+        </table></div></details>
       </section>
 
       <section className="plate p-5">
@@ -477,7 +475,7 @@ export async function ShadowLab() {
           <ul className="space-y-2 text-sm">
             {(shadow?.jobs || []).slice(0, 12).map((job) => (
               <li key={`${job.job_name}-${job.started_at}`} className="flex flex-wrap items-center gap-3">
-                <span className="font-mono text-[11px] uppercase tracking-wider text-mute">
+                <span className="font-mono text-xs uppercase tracking-wider text-mute">
                   {new Date(job.started_at).toLocaleString()}
                 </span>
                 <span className="font-medium">{job.job_name}</span>
@@ -489,15 +487,12 @@ export async function ShadowLab() {
         )}
       </section>
 
-      <section className="space-y-4">
-        <PageHeader
-          kicker="Demonstration only"
-          title="Legacy demo ledger"
-          lede="These rows are not shadow market results and are not used for model promotion."
-        />
+      <details id="legacy-demo" className="plate space-y-4 p-5"><summary className="min-h-11 cursor-pointer text-sm font-medium">Research archive: legacy demonstration history</summary>
+        <h2 className="font-display text-2xl uppercase">Legacy demo ledger</h2><p className="text-sm text-mute">These rows are not shadow market results and are not used for model promotion.</p>
+        {!demo ? <p role="status" className="text-sm text-mute">The legacy demonstration report is unavailable.</p> : demoRows.length === 0 ? <p className="text-sm text-mute">No legacy demonstration rows were returned.</p> : null}
         <div className="plate overflow-x-auto">
-          <table className="w-full min-w-[900px] text-left text-sm">
-            <thead className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+          <details><summary className="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium">Legacy demo rows</summary><p className="px-4 pb-3 text-xs text-mute">Scroll horizontally to view all columns.</p><div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Diagnostic table"><table className="w-full min-w-[900px] text-left text-sm">
+            <thead className="font-mono text-xs uppercase tracking-[0.18em] text-mute">
               <tr className="border-b border-white/10 bg-black/30">
                 <th className="px-4 py-3 font-medium">When</th>
                 <th className="px-4 py-3 font-medium">Player</th>
@@ -510,7 +505,7 @@ export async function ShadowLab() {
             <tbody>
               {demoRows.map((r) => (
                 <tr key={r.recommendation_id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
-                  <td className="px-4 py-3 font-mono text-[11px] uppercase tracking-wider text-mute">
+                  <td className="px-4 py-3 font-mono text-xs uppercase tracking-wider text-mute">
                     {new Date(r.created_at).toLocaleString("en-US", {
                       month: "short",
                       day: "numeric",
@@ -523,7 +518,7 @@ export async function ShadowLab() {
                       {r.league_id && <LeagueBadge league={r.league_id} />}
                       <span className="font-medium">{r.player}</span>
                     </div>
-                    <div className="mt-1 font-mono text-[10px] uppercase tracking-wider text-mute">
+                    <div className="mt-1 font-mono text-xs uppercase tracking-wider text-mute">
                       {marketLabel((r.market || "").toLowerCase())}
                     </div>
                   </td>
@@ -536,13 +531,13 @@ export async function ShadowLab() {
                   <td className="px-4 py-3">
                     <RecChip status={r.status} />
                   </td>
-                  <td className="px-4 py-3 font-mono text-[11px] uppercase tracking-wider">{r.settlement}</td>
+                  <td className="px-4 py-3 font-mono text-xs uppercase tracking-wider">{r.settlement}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div></details>
         </div>
-      </section>
+      </details>
     </div>
   );
 }

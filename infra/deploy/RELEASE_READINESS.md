@@ -1,6 +1,6 @@
 # Local production-readiness work
 
-Prepared November 28, 2026. These changes are local and have not been deployed.
+Updated December 5, 2026. These changes are local and have not been deployed. Current operator commands are in [OPERATIONS_CHECKS.md](OPERATIONS_CHECKS.md).
 
 ## Implemented
 
@@ -46,11 +46,23 @@ npm.cmd run test:browser:build
 npm.cmd run test:browser
 ```
 
-The latest local backend run passed **850 tests**, with **17 skipped** for absent
+The November 28 baseline backend run passed **850 tests**, with **17 skipped** for absent
 integration environments or optional resources. Frontend contracts passed **18
 tests**. Both normal and isolated production builds passed. The desktop/mobile
 browser suite passed **10 tests**. PostgreSQL execution must pass hosted CI
 before release; the local PostgreSQL service was unavailable during this work.
+
+December 5 UI baseline: the isolated production build and all **20 desktop/mobile
+Playwright cases** passed, including account flows with simulated providers,
+mobile-menu keyboard behavior, preserved filters, Props tabs and Results calendar.
+See `docs/ui-cleanup-20261205.txt` and `artifacts/browser-validation-final.log`.
+These results precede the current follow-up fixes; final candidate CI must rerun.
+
+The dormant browser TD fallback selector and its unused calls view have now been
+retired. The maintained `apps/web/tests` suites are part of `npm run test:web`;
+live server-selected card contracts remain in place. CI also runs the disposable
+API/worker overlap and readiness-failure/recovery/restore smoke, retaining its JSON
+report and the backend JUnit results for 14 days.
 
 Browser builds use `apps/web/.next-test`; the development server uses `.next-dev`,
 and production uses `.next`. This prevents a running development server from
@@ -106,7 +118,7 @@ PostgreSQL targets must be empty localhost databases ending `_restore_test`;
 PostgreSQL clients must match the server version. The archive checksum and table
 counts from a consistent backup snapshot are verified. Automated recovery tests
 also verify account sessions and original published picks after restoration.
-SQLite recovery ran locally; the PostgreSQL counterpart is configured in CI.
+SQLite recovery ran locally, including clean connection closure on Windows; the PostgreSQL counterpart is configured in CI. Retained copies can now be checked with `verify-backup` for checksum and age before a restore drill; see OPERATIONS_CHECKS.md.
 Never use an existing production database as the drill target.
 
 ## Release and rollback preparation
@@ -131,7 +143,7 @@ A real hosting rollback was not performed during this local work.
 
 ## Evidence still required for launch
 
-The November 28 v7 college integration passed 954 backend tests (17 environment-
+The historical November 28 v7 college integration passed 954 backend tests (17 environment-
 dependent skips), 19 web contract tests, TypeScript, an optimized browser build,
 and 12 desktop/mobile browser tests in the working checkout. This includes the
 actual generator-to-receipt-to-public-card path and response-only injury checks.

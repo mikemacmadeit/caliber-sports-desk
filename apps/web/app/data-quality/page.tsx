@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { ShadowLab } from "@/components/ShadowLab";
 import { PageHeader } from "@/components/PageHeader";
 import { LeagueBadge } from "@/components/StatusChips";
@@ -20,6 +21,7 @@ type Snap = {
 };
 
 export default async function DataQualityPage() {
+  let reportStatus: number | undefined;
   const data = await apiGet<{
     snapshots: Snap[];
     adapters: Record<string, Record<string, unknown>>;
@@ -45,12 +47,16 @@ export default async function DataQualityPage() {
         note?: string;
       };
     };
-  }>("/v1/model-health").catch(() => null);
+  }>("/v1/model-health").catch((error: unknown) => { reportStatus = (error as { status?: number }).status; return null; });
   if (!data) {
     return (
       <div className="space-y-8">
-        <PageHeader kicker="Gates stay closed until the proof" title="Model health" lede="The lab is open to a subscribed account." />
-        <p className="text-sm text-mute">Log in with an active plan, or refresh if the report is only slow.</p>
+        <PageHeader kicker="Research" title="Model health" lede="Data coverage and model evaluation reports." />
+        <section className="plate space-y-3 p-5">
+          <h2 className="text-xl font-medium">{reportStatus === 401 || reportStatus === 402 || reportStatus === 403 ? "Membership required" : "Report unavailable"}</h2>
+          <p role="status" className="text-sm text-mute">{reportStatus === 401 || reportStatus === 402 || reportStatus === 403 ? "Sign in with an active membership to open the diagnostics." : "The model health request failed. Scores and activity are unknown until the report loads."}</p>
+          {reportStatus === 401 || reportStatus === 402 || reportStatus === 403 ? <Link href="/account" className="btn-primary">Open account</Link> : <a href="/data-quality" className="btn-primary">Retry report</a>}
+        </section>
       </div>
     );
   }
@@ -88,7 +94,7 @@ export default async function DataQualityPage() {
     return (
       <div className="space-y-8">
         <PageHeader kicker="Gates stay closed until the proof" title="Model health" lede={data.gate} />
-        <p className="text-sm text-mute">The coverage report is temporarily unavailable.</p>
+        <section className="plate space-y-3 p-5"><h2 className="text-xl font-medium">Coverage report unavailable</h2><p role="status" className="text-sm text-mute">Data coverage could not be loaded. Missing counts are not zero activity.</p><a href="/data-quality" className="btn-primary">Retry report</a></section><ShadowLab />
       </div>
     );
   }
@@ -96,18 +102,20 @@ export default async function DataQualityPage() {
   return (
     <div className="space-y-10">
       <PageHeader kicker="Gates stay closed until the proof" title="Model health" lede={data.gate} />
-      <ShadowLab />
+      <section className="plate space-y-2 p-5"><h2 className="font-display text-2xl uppercase">Reading these reports</h2><p className="max-w-3xl text-sm leading-relaxed text-mute">These reports describe data coverage and research model evaluation. They are separate from verified published results. Missing values mean unavailable data; they do not mean zero activity.</p><Link href="/track-record" className="inline-flex min-h-11 items-center text-sm text-gold">View published results</Link></section>
+      <details className="plate p-5"><summary className="min-h-11 cursor-pointer text-base font-medium">Model evaluation and operational diagnostics</summary><div className="mt-4"><ShadowLab /></div></details>
+      <details className="plate p-5"><summary className="min-h-11 cursor-pointer text-base font-medium">Data coverage, calibration and licenses</summary><div className="mt-4 space-y-6">
       {data.intelligence ? (
         <div className="plate p-5">
           <h2 className="kicker mb-3">Research layer</h2>
-          <p className="font-mono text-[11px] uppercase tracking-wider text-mute">
+          <p className="font-mono text-xs uppercase tracking-wider text-mute">
             Key {data.intelligence.configured ? "on server" : "missing"} · {data.intelligence.runs} runs ·{" "}
             {data.intelligence.accepted} accepted · {data.intelligence.rejected} rejected ·{" "}
             {data.intelligence.token_input + data.intelligence.token_output} tokens · $
             {data.intelligence.cost_usd.toFixed(4)} · probabilities {data.intelligence.official_probabilities}
           </p>
           {data.intelligence.improvement ? (
-            <p className="mt-3 font-mono text-[11px] uppercase tracking-wider text-mute">
+            <p className="mt-3 font-mono text-xs uppercase tracking-wider text-mute">
               Settlement reviews {data.intelligence.improvement.reviews} · applied{" "}
               {data.intelligence.improvement.applied} · retrain {data.intelligence.improvement.retrain ? "yes" : "no"} ·
               play {data.intelligence.improvement.play_enabled ? "on" : "off"}
@@ -120,19 +128,19 @@ export default async function DataQualityPage() {
           ) : null}
         </div>
       ) : null}
-      <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-gold">{coverage.note}</p>
+      <p className="font-mono text-xs uppercase tracking-[0.16em] text-gold">{coverage.note}</p>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {Object.entries(coverage.counts).map(([k, v]) => (
           <div key={k} className="plate px-4 py-4">
-            <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-mute">{k.replaceAll("_", " ")}</div>
+            <div className="font-mono text-xs uppercase tracking-[0.2em] text-mute">{k.replaceAll("_", " ")}</div>
             <div className="mt-2 font-display text-5xl uppercase leading-none">{v}</div>
           </div>
         ))}
       </div>
       {coverage.quality?.integrations?.length ? (
         <div className="plate overflow-x-auto">
-          <table className="w-full min-w-[960px] text-left text-sm">
-            <thead className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+          <p className="px-4 py-3 text-xs text-mute">Dataset coverage - scroll horizontally to view all columns.</p><div tabIndex={0} role="region" aria-label="Coverage data table" className="overflow-x-auto"><table className="w-full min-w-[960px] text-left text-sm">
+            <thead className="font-mono text-xs uppercase tracking-[0.18em] text-mute">
               <tr className="border-b border-white/10 bg-black/30">
                 <th className="px-4 py-3 font-medium">Dataset</th>
                 <th className="px-4 py-3 font-medium">Rows</th>
@@ -145,7 +153,7 @@ export default async function DataQualityPage() {
                 <tr key={item.dataset} className="border-b border-white/5 align-top last:border-0">
                   <td className="px-4 py-3 font-mono text-xs">{item.dataset}</td>
                   <td className="px-4 py-3 font-mono">
-                    {item.rows ?? item.roster_rows ?? 0}
+                    {item.rows ?? item.roster_rows ?? "Unavailable"}
                     {item.player_game_rows ? ` / ${item.player_game_rows} player-games` : ""}
                     {item.depth_rows ? ` / ${item.depth_rows} depth` : ""}
                   </td>
@@ -154,12 +162,12 @@ export default async function DataQualityPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </div>
       ) : null}
       <div className="plate overflow-x-auto">
-        <table className="w-full min-w-[960px] text-left text-sm">
-          <thead className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+        <p className="px-4 py-3 text-xs text-mute">Source catalog - scroll horizontally to view all columns.</p><div tabIndex={0} role="region" aria-label="Coverage data table" className="overflow-x-auto"><table className="w-full min-w-[960px] text-left text-sm">
+          <thead className="font-mono text-xs uppercase tracking-[0.18em] text-mute">
             <tr className="border-b border-white/10 bg-black/30">
               <th className="px-4 py-3 font-medium">Asset</th>
               <th className="px-4 py-3 font-medium">Provider</th>
@@ -177,11 +185,11 @@ export default async function DataQualityPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
       <div className="plate overflow-x-auto">
-        <table className="w-full min-w-[960px] text-left text-sm">
-          <thead className="font-mono text-[10px] uppercase tracking-[0.18em] text-mute">
+        <p className="px-4 py-3 text-xs text-mute">Calibration snapshots - scroll horizontally to view all columns.</p><div tabIndex={0} role="region" aria-label="Coverage data table" className="overflow-x-auto"><table className="w-full min-w-[960px] text-left text-sm">
+          <thead className="font-mono text-xs uppercase tracking-[0.18em] text-mute">
             <tr className="border-b border-white/10 bg-black/30">
               <th className="px-4 py-3 font-medium">League</th>
               <th className="px-4 py-3 font-medium">Market</th>
@@ -213,20 +221,21 @@ export default async function DataQualityPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         {Object.entries(data.licenses).map(([k, v]) => (
           <div key={k} className="plate p-5">
             <div className="kicker">{k}</div>
             <div className="mt-3 font-display text-3xl uppercase leading-none">{v.license_name}</div>
-            <div className="mt-3 font-mono text-[11px] uppercase tracking-wider text-mute">
+            <div className="mt-3 font-mono text-xs uppercase tracking-wider text-mute">
               redisplay · {v.commercial_redisplay}
             </div>
             <p className="mt-3 text-sm leading-relaxed text-paper/70">{v.notes}</p>
           </div>
         ))}
       </div>
+      </div></details>
     </div>
   );
 }

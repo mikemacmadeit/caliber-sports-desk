@@ -34,14 +34,14 @@ test("college research keeps its identity, saved evidence and approved returns s
   });
   await page.goto("/anytime-td?league=fbs&date=2099-01-02");
   // A tab becoming visible triggers the normal card refresh after server rendering.
-  await expect(page.getByText(/Picks not published yet|Anytime touchdown picks/).first()).toBeVisible();
+  await expect(page.getByText(/Picks not published yet|Experimental scoring estimates/).first()).toBeVisible();
   const card = page.locator("article").filter({has:page.getByRole("link",{name:"Research Receiver",exact:true})});
   await expect.poll(async () => {
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     return card.count();
   }).toBe(1);
   await expect(card).toBeVisible();
-  await expect(card.getByText("Research pick",{exact:true})).toBeVisible();
+  await expect(card.getByText("Main selection · Research pick",{exact:true})).toBeVisible();
   await expect(card).toContainText("46%");
   await expect(card).toContainText("+160");
   await expect(card).toContainText("Most likely scorer: Favorite Back");
@@ -49,12 +49,16 @@ test("college research keeps its identity, saved evidence and approved returns s
   await expect(card).toContainText("point-estimate price comparison is unvalidated");
   await expect(card).toContainText("Current availability still needs confirmation");
   await expect(card.getByText("Recommended bet",{exact:true})).toHaveCount(0);
-  await card.getByText("More analysis",{exact:true}).click();
+  await card.getByText("Evidence, comparisons and sources",{exact:true}).click();
   await expect(card.getByLabel("Saved source facts")).toContainText("Saved college play-by-play");
   await expect(card.getByLabel("Saved source facts")).toContainText("Four prior appearances");
   expect(detailRequests).toBe(1);
-  const returns = page.getByRole("region",{name:"Qualified recommendation returns"});
+  await page.getByText("Pregame records and hypothetical price returns",{exact:true}).click();
+  const returns = page.getByRole("region",{name:"Qualified pregame recommendation record"});
+  await expect(returns).toBeVisible();
   await expect(returns).toContainText("0 wins");
+  await expect(returns).toContainText("hypothetical returns");
+  await expect(page.getByText(/No priced, graded selections/)).toBeVisible();
   await expect(returns).not.toContainText("999");
   await expect(returns).toContainText("Research picks, scorer forecasts, and past-game reruns are excluded");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth+1)).toBe(true);

@@ -1,5 +1,7 @@
 CALIBER: TECHNICAL FIXES AND LAUNCH HANDOFF
-Prepared November 16, 2026
+Historical implementation record: November 16, 2026. Handoff corrected December 5, 2026.
+Current operational commands and evidence: infra/deploy/RELEASE_READINESS.md and OPERATIONS_CHECKS.md.
+Historical service observations below do not establish current hosted configuration.
 
 STATUS
 Local implementation on codex/production-readiness, based on b2b87e4.
@@ -24,7 +26,7 @@ COMPLETED LOCALLY
    Missing participation evidence is unresolved, not an invented TD loss. Returns
    require actual eligible recorded prices. Corrections append an audit entry and
    preserve the original published result. Recent published boxes are rechecked.
-5. Workers: TD model/simulation refresh runs in the scheduled odds lane. Public
+5. Workers: TD model/simulation refresh now runs in its separate touchdown lane. Public
    production TD reads never launch model/data workers. Optional paid college injury
    coverage cannot fail otherwise successful free-source ingestion. Source failures
    and unknown coverage remain explicit. Interrupted jobs are detected under the
@@ -98,8 +100,8 @@ C. Existing API is caliber-api-xtkn (srv-dbpi1fon74is73e1e3p0), database is
    blindly: its resource names differ and may create new services/database.
 D. Correct the EXISTING API health-check path from /docs to /health before release.
    Add its pre-deploy migration command:
-     python -m alembic -c infra/alembic.ini upgrade head
-   Target revision is 20261116_02. Stop/release workers in a coordinated order so
+     python -m spe.db.release
+   Current target revision is 20261205_05 (includes watchlists, shared inputs and membership state). Stop/release workers in a coordinated order so
    schema checks do not race migration. Downgrades deliberately do not drop data.
    Roll back application code to a compatible version; use a protected backup
    only through a deliberate recovery plan, never by deleting published records.
@@ -112,12 +114,12 @@ F. Stage the release and exercise complete email and Stripe TEST-mode journeys:
    cancellation -> expired access; wrong-user confirmation; account removal;
    expired/reused reset links; duplicate and delayed webhook delivery. This turn
    mocked payment/email services and did not contact them on behalf of customers.
-G. IronBee browser QA: phone/desktop, keyboard, navigation, form errors, recovery,
-   main/alternate cards, prices, live/final/empty states, cancellation and logout.
-   The repository rule requires IronBee; it was unavailable in this session.
-   Automatic approval review also blocked local Next.js server startup, providing
-   only 'blocked by policy'. No browser/customer click-through test is claimed.
-H. Run all three scheduled lanes successfully in staging, then a representative
+G. December 5 UI verification supersedes the old browser-blocked note: the isolated
+   production-build Playwright suite passed 20 desktop/mobile cases, including
+   account journeys with simulated providers, navigation, Results calendar and
+   Props tabs. See docs/ui-cleanup-20261205.txt and its evidence paths. Rerun the
+   browser suite on the final release commit; real provider journeys remain open.
+H. Run all four scheduled lanes successfully in staging, then a representative
    NFL and college game-day cycle with pregame snapshots and final results.
    Validate repeat runs, input outages, fresh withdrawals, postponed/canceled games
    and result corrections. Unknown participation must remain unresolved until

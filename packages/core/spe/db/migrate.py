@@ -9,6 +9,8 @@ from sqlalchemy.engine import Engine
 _COLUMNS = [
     ("account_users", "email_verified_at", "TIMESTAMP"),
     ("account_users", "deleted_at", "TIMESTAMP"),
+    ("account_users", "cancel_at_period_end", "BOOLEAN"),
+    ("account_users", "cancel_at", "TIMESTAMP"),
     ("games", "data_tier", "VARCHAR(16) DEFAULT 'demo' NOT NULL"),
     ("games", "home_score", "INTEGER"),
     ("games", "away_score", "INTEGER"),

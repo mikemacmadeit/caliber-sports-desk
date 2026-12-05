@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { AtsRow } from "@/components/AtsBoard";
 import type { LedgerCard, YearRecord } from "@/components/LedgerRecord";
 import type { LedgerRow } from "@/components/LedgerDay";
 import { apiGet } from "@/lib/api";
 import { closeFinished } from "@/lib/closeLedger";
 import type { Grade } from "@/lib/calls";
 import { keepDogWeLiked, postedSpread } from "@/lib/gradeCalls";
+import { withMoneylinePrices } from "@/lib/moneylinePrices";
 import { stakeUnits } from "@/lib/stake";
 
 const PROP_MARKETS = new Set(["receptions", "rushing_yards", "receiving_yards"]);
@@ -19,13 +21,20 @@ type SpreadRow = {
   ats_line?: number | null;
   ats_basis?: string | null;
   ats_pick_result?: string | null;
+  pick_label?: string | null;
+  pick_market?: string | null;
+  pick_result?: Grade;
   favored_side?: string | null;
   home_handicap?: number | null;
   home_spread_price?: number | null;
   away_spread_price?: number | null;
+  home_moneyline?: number | null;
+  away_moneyline?: number | null;
   price_american?: number | null;
   home_team?: string;
   away_team?: string;
+  home_abbr?: string | null;
+  away_abbr?: string | null;
   home_score?: number | null;
   away_score?: number | null;
   game_status?: string | null;
@@ -124,6 +133,35 @@ function spreadLine(row: SpreadRow): LedgerRow | null {
   };
 }
 
+function moneylinePrice(row: SpreadRow): number | null {
+  const raw = row.favored_side === "away" ? row.away_moneyline : row.favored_side === "home" ? row.home_moneyline : null;
+  return american(raw);
+}
+
+/** The outright winner the matchup card named. Kept beside the spread, not instead of it. */
+function moneylineLine(row: SpreadRow): LedgerRow | null {
+  if (!row.game_id || !row.pick_label || row.pick_market === "withheld") return null;
+  const finished = ["final", "post"].includes(String(row.game_status || "").toLowerCase());
+  const result = finished ? graded(row.pick_result || "") : "pending";
+  if (finished && result === "pending" && row.pick_result == null) return null;
+  const price = moneylinePrice(row);
+  const priceText = price == null ? "" : `${price > 0 ? "+" : ""}${price}`;
+  const final = row.away_score != null && row.home_score != null && finished
+    ? `Final ${row.away_score}–${row.home_score}`
+    : "";
+  return {
+    pick_id: `${row.game_id}:moneyline`,
+    game_id: row.game_id,
+    market_id: "moneyline",
+    league_id: row.league_id || "",
+    sentence: row.pick_label,
+    detail: [row.away_team && row.home_team ? `${row.away_team} at ${row.home_team}` : "", priceText, final].filter(Boolean).join(" · "),
+    result,
+    kickoff_utc: row.kickoff_utc,
+    units: unitsFor(result, price),
+  };
+}
+
 function propLine(call: PropCall): LedgerRow | null {
   if (!call.pick || !call.market_id || !PROP_MARKETS.has(call.market_id)) return null;
   const price = american(call.book_price);
@@ -146,12 +184,20 @@ function propLine(call: PropCall): LedgerRow | null {
 function completeCard(card: LedgerCard | null, spreads: SpreadRow[], calls: PropCall[]): LedgerCard {
   const rows = [...(card?.rows ?? [])];
   const games = new Set(rows.filter((row) => row.market_id === "point_spread").map((row) => row.game_id));
+  const moneylines = new Set(rows.filter((row) => row.market_id === "moneyline").map((row) => row.game_id));
   const sentences = new Set(rows.map((row) => row.sentence));
   const counted = new Set(rows.filter((row) => PROP_MARKETS.has(row.market_id) && row.game_id).map((row) => row.game_id));
   for (const row of spreads) {
     const line = spreadLine(row);
     if (!line || games.has(line.game_id)) continue;
     games.add(line.game_id);
+    sentences.add(line.sentence);
+    rows.push(line);
+  }
+  for (const row of spreads) {
+    const line = moneylineLine(row);
+    if (!line || moneylines.has(line.game_id)) continue;
+    moneylines.add(line.game_id);
     sentences.add(line.sentence);
     rows.push(line);
   }
@@ -171,7 +217,8 @@ async function boards(day: string, league: string): Promise<{ spreads: SpreadRow
     apiGet<{ rows?: SpreadRow[] }>(`/v1/ats?league=${league}&date=${day}`, 20000).catch(() => null),
     apiGet<{ calls?: PropCall[] }>(`/v1/props/desk?league=${league}&date=${day}`, 20000).catch(() => null),
   ]);
-  return { spreads: ats?.rows ?? [], calls: desk?.calls ?? [] };
+  const priced = await withMoneylinePrices((ats?.rows ?? []) as AtsRow[], day);
+  return { spreads: priced, calls: desk?.calls ?? [] };
 }
 
 function mark(rows: LedgerRow[]): { units?: number; record?: string } {

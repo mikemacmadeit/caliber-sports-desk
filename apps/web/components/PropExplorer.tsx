@@ -1,24 +1,20 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { PriceFreshnessBadge, PropTable } from "@/components/PropTable";
+import { useMemo, useState } from "react";
+import { PropTable } from "@/components/PropTable";
 import { TeamMark } from "@/components/TeamMark";
 import type { PropRow } from "@/lib/api";
-import { deskPickReason, selectDeskTakes, valueAtPrice } from "@/lib/atdDeskTakes";
-import { kickoffMs, kickoffParts } from "@/lib/format";
+import { kickoffMs } from "@/lib/format";
 import { presentTeam, type TeamMarkInfo } from "@/lib/teams";
 
-export function PropExplorer({ rows, mode }: { rows: PropRow[]; mode: "calls" | "flat" }) {
-  const [, updateClock] = useState(0);
-  useEffect(() => { const timer = setInterval(() => updateClock(n => n + 1), 1000); return () => clearInterval(timer); }, []);
+// Browsing and sorting never create selections. Pick identities come from the saved server board.
+export function PropExplorer({ rows }: { rows: PropRow[]; mode: "flat" }) {
   const [query, setQuery] = useState("");
   const [gameId, setGameId] = useState("all");
   const [team, setTeam] = useState("all");
   const [position, setPosition] = useState("all");
   const [sort, setSort] = useState<SortId>("prob");
   const [dir, setDir] = useState<Dir>("desc");
-  const [showNoBet, setShowNoBet] = useState(false);
 
   const games = useMemo(() => gameChips(rows), [rows]);
   const teams = useMemo(() => teamChips(rows, gameId), [rows, gameId]);
@@ -38,12 +34,6 @@ export function PropExplorer({ rows, mode }: { rows: PropRow[]; mode: "calls" | 
     }).sort((a, b) => compareRows(a, b, sort, dir));
   }, [rows, query, gameId, team, position, sort, dir]);
 
-  const plays = selectDeskTakes(visible);
-  const priced = valueAtPrice(visible);
-  const picked = new Set(plays.map((row) => row.outcome_id));
-  const abstain = visible.filter((row) => !picked.has(row.outcome_id));
-  const pickedGames = new Set(plays.map((row) => row.game_id));
-  const noPickGames = games.filter((game) => !pickedGames.has(game.id));
 
   const toolbar = (
     <div className="space-y-3">
@@ -56,7 +46,7 @@ export function PropExplorer({ rows, mode }: { rows: PropRow[]; mode: "calls" | 
           aria-label="Find a player"
         />
         <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-mute">
+        <span className="font-mono text-xs uppercase tracking-wide text-mute">
           {visible.length} of {rows.length}
         </span>
         {SORTS.map((item) => (
@@ -96,6 +86,7 @@ export function PropExplorer({ rows, mode }: { rows: PropRow[]; mode: "calls" | 
               <button
                 key={game.id}
                 type="button"
+                aria-pressed={gameId === game.id}
                 onClick={() => {
                   setGameId(game.id === gameId ? "all" : game.id);
                   setTeam("all");
@@ -104,13 +95,13 @@ export function PropExplorer({ rows, mode }: { rows: PropRow[]; mode: "calls" | 
                   gameId === game.id ? "border-gold bg-gold text-ink-950" : "border-white/10 bg-ink-950 text-paper"
                 }`}
               >
-                <TeamMark team={markClub(game.away, game.awayMark)} size="sm" />
+                <TeamMark team={markClub(game.away, game.awayMark, game.league)} size="sm" />
                 <span className="font-display text-lg uppercase leading-none">
                   {game.away}
-                  <span className={`mx-1 font-mono text-[10px] ${gameId === game.id ? "text-ink-950" : "text-gold"}`}>at</span>
+                  <span className={`mx-1 font-mono text-xs ${gameId === game.id ? "text-ink-950" : "text-gold"}`}>at</span>
                   {game.home}
                 </span>
-                <TeamMark team={markClub(game.home, game.homeMark)} size="sm" />
+                <TeamMark team={markClub(game.home, game.homeMark, game.league)} size="sm" />
               </button>
             ))}
           </ChipRow>
@@ -124,6 +115,7 @@ export function PropExplorer({ rows, mode }: { rows: PropRow[]; mode: "calls" | 
               <button
                 key={club.abbr}
                 type="button"
+                aria-pressed={team === club.abbr}
                 onClick={() => setTeam(club.abbr === team ? "all" : club.abbr)}
                 className={`flex shrink-0 items-center gap-2 border px-2 py-1 ${
                   team === club.abbr ? "border-gold bg-gold text-ink-950" : "border-white/10 text-paper"
@@ -156,75 +148,14 @@ export function PropExplorer({ rows, mode }: { rows: PropRow[]; mode: "calls" | 
         </div>
       ) : null}
 
-      {mode === "flat" && visible.length > 0 ? (
+      {visible.length > 0 ? (
         <div className="space-y-3">
           {toolbar}
           <PropTable rows={visible} />
         </div>
       ) : null}
 
-      {mode === "calls" && visible.length > 0 ? (
-        <>
-          {toolbar}
-          <Section title="Desk picks" count={plays.length} accent="flare" />
-          <p className="max-w-xl text-sm text-mute">
-            One name per game. These are the ones we grade on the record — a touchdown is a win, no touchdown is a loss.
-          </p>
-          {plays.length > 0 ? (
-            <div className="grid gap-3 md:grid-cols-2">
-              {plays.map((row) => (
-                <ScorerCard key={row.outcome_id} row={row} />
-              ))}
-            </div>
-          ) : (
-            <p className="plate px-5 py-6 text-sm text-mute">No research projection matches these filters.</p>
-          )}
-          {noPickGames.length > 0 ? (
-            <div className="space-y-2">
-              <Section title="No one stood out" count={noPickGames.length} />
-              <p className="max-w-xl text-sm text-mute">
-                These games are on the slate, but we are not naming a scorer.
-              </p>
-              <div className="grid gap-2 md:grid-cols-2">
-                {noPickGames.map((game) => (
-                  <div key={`nopick-${game.id}`} className="plate px-4 py-3">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-mute">Passing</p>
-                    <p className="mt-1 font-display text-2xl uppercase leading-none tracking-wide">
-                      {game.away} at {game.home}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          {priced.length > 0 ? (
-            <>
-              <Section title="Published opportunities" count={priced.length} accent="gold" />
-              <p className="max-w-xl text-sm text-mute">
-                These selections passed the price and data checks and were saved before kickoff. Their original terms stay in the ledger.
-              </p>
-              <div className="grid gap-3 md:grid-cols-2">
-                {priced.map((row) => (
-                  <ScorerCard key={`price-${row.outcome_id}`} row={row} />
-                ))}
-              </div>
-            </>
-          ) : null}
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/10 pb-2">
-            <h2 className="font-display text-4xl uppercase leading-none tracking-wide">Everyone else</h2>
-            <button
-              type="button"
-              onClick={() => setShowNoBet((v) => !v)}
-              className="font-display text-lg uppercase tracking-wide text-gold"
-            >
-              {showNoBet ? "Hide players" : `Show ${abstain.length} players`}
-            </button>
-          </div>
-          {showNoBet ? <PropTable rows={abstain} /> : (
-            <p className="text-sm text-mute">The rest of the board stays tucked away. These are not the pick.</p>
-          )}
-        </>
-      ) : null}
+
     </div>
   );
 }
@@ -264,7 +195,7 @@ function missingLast(a: number | null | undefined, b: number | null | undefined,
 function gameChips(rows: PropRow[]) {
   const map = new Map<
     string,
-    { id: string; away: string; home: string; kickoff: string; awayMark: TeamMarkInfo | null; homeMark: TeamMarkInfo | null }
+    { id: string; away: string; home: string; kickoff: string; league: string; awayMark: TeamMarkInfo | null; homeMark: TeamMarkInfo | null }
   >();
   for (const row of rows) {
     if (map.has(row.game_id) || !row.away_abbr || !row.home_abbr) continue;
@@ -273,6 +204,7 @@ function gameChips(rows: PropRow[]) {
       away: row.away_abbr,
       home: row.home_abbr,
       kickoff: row.kickoff_utc,
+      league: row.league_id,
       awayMark: row.away_mark ?? null,
       homeMark: row.home_mark ?? null,
     });
@@ -287,13 +219,13 @@ function teamChips(rows: PropRow[], gameId: string) {
   for (const row of rows) {
     if (gameId !== "all" && row.game_id !== gameId) continue;
     if (!row.team || map.has(row.team)) continue;
-    map.set(row.team, presentTeam({ abbreviation: row.team, mark: row.team_mark }));
+    map.set(row.team, presentTeam({ abbreviation: row.team, mark: row.team_mark, league: row.league_id }));
   }
   return [...map.values()].sort((a, b) => a.abbr.localeCompare(b.abbr));
 }
 
-function markClub(abbr: string, mark?: TeamMarkInfo | null) {
-  return presentTeam({ abbreviation: abbr, mark });
+function markClub(abbr: string, mark?: TeamMarkInfo | null, league?: string | null) {
+  return presentTeam({ abbreviation: abbr, mark, league });
 }
 
 function ChipRow({ children }: { children: React.ReactNode }) {
@@ -313,52 +245,12 @@ function TextChip({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex min-h-11 items-center px-3 font-display text-lg uppercase tracking-wide ${
+      aria-pressed={active}
+      className={`inline-flex min-h-11 shrink-0 items-center px-3 font-display text-base uppercase leading-none tracking-wide sm:text-lg ${
         active ? "bg-gold text-ink-950" : "border border-white/15 text-mute hover:text-paper"
       }`}
     >
       {children}
     </button>
-  );
-}
-
-function ScorerCard({ row }: { row: PropRow }) {
-  const chance = row.forecast.p_estimate;
-  const when = kickoffParts(row.kickoff_utc);
-  const price = row.book_price == null ? null : row.book_price > 0 ? `+${row.book_price}` : String(row.book_price);
-  return (
-    <Link href={`/games/${row.game_id}`} className="plate group block px-4 py-4">
-      <div className="flex items-start justify-between gap-3">
-        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-flare">
-          {row.league_id} · {when.day} · {when.time}
-        </p>
-        <p className="font-display text-3xl leading-none text-flare">
-          {chance == null ? "—" : `${Math.round(chance * 100)}%`}
-        </p>
-      </div>
-      <p className="mt-3 truncate font-display text-3xl uppercase leading-none tracking-wide text-paper">{row.player_name}</p>
-      <p className="mt-2 truncate text-sm text-paper/70">
-        {row.team} vs {row.opponent}
-        {row.position ? ` · ${row.position}` : ""}
-      </p>
-      <p className="mt-3 text-sm leading-relaxed text-paper/80">{deskPickReason(row)}</p>
-      {row.desk_analysis?.sources?.length ? <p className="mt-2 font-mono text-[10px] uppercase tracking-wide text-mute">Sources: {row.desk_analysis.sources.join(" · ")}</p> : null}
-      <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.16em] text-mute">
-        {price ? `Pays ${price}` : "Odds not posted yet"}
-      </p>
-      <PriceFreshnessBadge freshness={row.price_freshness || row.forecast.price_freshness} />
-    </Link>
-  );
-}
-
-function Section({ title, count, accent }: { title: string; count: number; accent?: "gold" | "flare" }) {
-  const tone = accent === "flare" ? "text-flare" : accent === "gold" ? "text-gold" : "text-mute";
-  return (
-    <div className="flex items-end justify-between border-b border-white/10 pb-2">
-      <h2 className={`font-display text-4xl uppercase leading-none tracking-wide ${accent === "flare" ? "text-flare" : ""}`}>
-        {title}
-      </h2>
-      <span className={`font-mono text-sm ${tone}`}>{String(count).padStart(2, "0")}</span>
-    </div>
   );
 }

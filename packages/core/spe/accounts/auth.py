@@ -56,14 +56,30 @@ def _token_hash(token: str) -> str:
 
 
 def public_user(user: AccountUser) -> dict:
+    period_end = as_utc(user.current_period_end)
+    cancel_at = as_utc(user.cancel_at)
+    access_end = subscription_access_end(user)
     return {
         "email": user.email,
         "subscribed": is_subscribed(user),
         "subscription_status": user.subscription_status,
+        "current_period_end": period_end.isoformat() if period_end else None,
+        "cancel_at_period_end": user.cancel_at_period_end,
+        "cancel_at": cancel_at.isoformat() if cancel_at else None,
+        "access_expires_at": access_end.isoformat() if access_end else None,
         "admin": bool(user.is_admin),
         "billing_available": bool(user.stripe_customer_id),
         "email_verified": bool(user.email_verified_at),
     }
+
+
+def subscription_access_end(user: AccountUser) -> datetime | None:
+    """Never extend access beyond the verified period or a scheduled cancellation."""
+    period_end = as_utc(user.current_period_end)
+    cancel_at = as_utc(user.cancel_at)
+    if period_end is None:
+        return None
+    return min(period_end, cancel_at) if cancel_at else period_end
 
 
 def is_subscribed(user: AccountUser | None) -> bool:
@@ -73,7 +89,7 @@ def is_subscribed(user: AccountUser | None) -> bool:
         return True
     if user.subscription_status not in ACTIVE_STATUSES:
         return False
-    end = as_utc(user.current_period_end)
+    end = subscription_access_end(user)
     if end is None or end <= datetime.now(UTC):
         return False
     return True

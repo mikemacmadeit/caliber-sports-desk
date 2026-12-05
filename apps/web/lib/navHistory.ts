@@ -34,16 +34,17 @@ export function previousPage(currentHref?: string): string | null {
 }
 
 export function pageLabel(href: string) {
-  const path = href.split("?")[0] || "/";
-  if (path === "/") return "Board";
-  if (path.startsWith("/best-bets")) return "Best bets";
-  if (path.startsWith("/ats")) return "ATS";
+  const path = href.split(/[?#]/)[0] || "/";
+  if (path === "/") return "Today";
+  if (path.startsWith("/schedule")) return "Schedule";
+  if (path.startsWith("/best-bets")) return "Published";
+  if (path.startsWith("/ats")) return "Spreads & Moneyline";
   if (path.startsWith("/anytime-td")) return "Anytime TD";
-  if (path.startsWith("/props")) return "Props";
+  if (path.startsWith("/props")) return "Player Props";
   if (path.startsWith("/scenario")) return "Scenario";
   if (path.startsWith("/parlays")) return "Parlays";
-  if (path.startsWith("/track-record")) return "Ledger";
-  if (path.startsWith("/data-quality")) return "Health";
+  if (path.startsWith("/track-record")) return "Results";
+  if (path.startsWith("/data-quality")) return "Model health";
   if (path.startsWith("/games/")) return "Game";
   return "Back";
 }

@@ -6,10 +6,11 @@
     "apps/web"
   ],
   "scripts": {
+    "dev": "npm run dev -w web",
     "web": "npm run dev -w web",
     "web:build": "npm run build -w web",
     "web:typecheck": "tsc --noEmit -p apps/web/tsconfig.json",
-    "test:web": "node --test tests/web_contracts.cjs tests/test_desk_replay_ui.cjs tests/test_anytime_td_navigation.cjs tests/test_research_forms.cjs",
+    "test:web": "node --test tests/web_contracts.cjs tests/test_desk_replay_ui.cjs tests/test_anytime_td_navigation.cjs tests/test_research_forms.cjs tests/test_account_research_ui.cjs tests/test_ui_results.cjs tests/test_record_authority.cjs tests/test_saved_selections_ui.cjs apps/web/tests/*.test.cjs",
     "test:browser:build": "node scripts/build-browser-tests.cjs",
     "test:browser": "playwright test"
   },
