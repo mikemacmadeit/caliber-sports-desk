@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from spe.schema_version import REQUIRED_SCHEMA_REVISION
+
 
 def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
@@ -20,7 +22,7 @@ def manifest(commit="HEAD"):
             fingerprints[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
     return {"created_at": datetime.now(UTC).isoformat(), "commit": revision,
             "working_tree_clean": not bool(status), "checkout_fingerprints": fingerprints,
-            "deployable": not bool(status), "required_schema_revision": "20261116_04",
+            "deployable": not bool(status), "required_schema_revision": REQUIRED_SCHEMA_REVISION,
             "rollback": {"action": "Redeploy a previously verified manifest commit on web, API and all four workers together",
                          "preserve_database": True, "run_downgrade": False,
                          "checks": ["Schema compatibility with previous app version", "Verified backup and restore drill",

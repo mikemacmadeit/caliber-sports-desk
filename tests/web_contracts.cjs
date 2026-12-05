@@ -238,8 +238,7 @@ test('current-day record still loads the API and partial failures never manufact
   }).default;
   const html=renderToStaticMarkup(await page({searchParams:Promise.resolve({date:'2026-11-28',league:'fbs'})}));
   assert.ok(requested.some(url=>url.includes('/day?date=2026-11-28&league=fbs')));
-  assert.ok(requested.some(url=>url.includes('/v1/ats?')));
-  assert.ok(requested.some(url=>url.includes('/v1/props/desk?')));
+  assert.ok(requested.every(url=>url.startsWith('/v1/published/')));
   assert.equal(shown.card.record_status, card.record_status);
   assert.equal(shown.card.rows[0].sentence, card.rows[0].sentence);
   assert.equal(shown.year,null);
@@ -248,7 +247,7 @@ test('current-day record still loads the API and partial failures never manufact
   assert.equal(shown.card.rows[0].result,'pending');
 });
 
-test('a half-yard published prop does not block the real desk line for that game', async () => {
+test('a saved prop remains in Results when a later board recommends another player', async () => {
   const days=moduleAt('lib/days.ts'); let shown;
   const page=moduleAt('app/track-record/page.tsx',{
     'next/link':{default:({children})=>React.createElement('span',{},children)},
@@ -265,11 +264,14 @@ test('a half-yard published prop does not block the real desk line for that game
     }},
   }).default;
   renderToStaticMarkup(await page({searchParams:Promise.resolve({date:'2026-12-03'})}));
-  assert.equal(shown.card.rows.some(row=>/Stafford/.test(row.sentence)), false);
-  assert.ok(shown.card.rows.some(row=>/Kenneth Walker III over 58\.5/.test(row.sentence)));
+  assert.equal(shown.card.rows.length, 1);
+  assert.equal(shown.card.rows[0].pick_id, 'p1');
+  assert.equal(shown.card.rows[0].sentence, 'Matthew Stafford over 0.5 rushing yards');
+  assert.equal(shown.card.rows[0].result, 'pending');
+  assert.equal(shown.card.rows.some(row=>/Kenneth Walker III/.test(row.sentence)), false);
 });
 
-test('ledger opens on today and fills the selected day from the live board', async () => {
+test('ledger opens on today and preserves an empty official record without inventing plays', async () => {
   const days=moduleAt('lib/days.ts'); let shown; const requested=[];
   const page=moduleAt('app/track-record/page.tsx',{
     'next/link':{default:({children})=>React.createElement('span',{},children)},
@@ -289,7 +291,8 @@ test('ledger opens on today and fills the selected day from the live board', asy
   renderToStaticMarkup(await page({searchParams:Promise.resolve({})}));
   assert.equal(shown.selected,'2026-12-05');
   assert.ok(requested.some(url=>url.includes('/day?date=2026-12-05')));
-  assert.ok(shown.card.rows.some(row=>row.sentence==='Buffalo -3.5'));
+  assert.equal(shown.card.rows.length, 0);
+  assert.ok(requested.every(url=>url.startsWith('/v1/published/')));
 });
 
 test('historical archive display strips any bundled units and identifies unverified provenance', () => {

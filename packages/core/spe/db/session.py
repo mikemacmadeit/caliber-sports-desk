@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from spe.config import settings
 from spe.db.base import Base
+from spe.schema_version import REQUIRED_SCHEMA_REVISION
 
 _engine: Engine | None = None
 _SessionLocal: sessionmaker[Session] | None = None
@@ -100,7 +101,7 @@ def init_db() -> None:
                 revision = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             except Exception as exc:
                 raise RuntimeError("Database migration required: run alembic -c infra/alembic.ini upgrade head before starting production.") from exc
-            if revision != "20261205_05":
+            if revision != REQUIRED_SCHEMA_REVISION:
                 raise RuntimeError("Database schema is not at the release revision.")
         settings.parquet_dir.mkdir(parents=True, exist_ok=True)
         return
