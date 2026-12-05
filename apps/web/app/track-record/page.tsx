@@ -12,7 +12,7 @@ export default async function TrackRecordPage({
 }) {
   const params = await searchParams;
   const league = validLeague(params.league);
-  const selected = validDay(params.date) || previousDay(slateToday());
+  const selected = validDay(params.date) || slateToday();
   const month = validMonth(params.month) || selected.slice(0, 7);
   const when = dayParts(selected);
   // Keep the API's grades, archive provenance and aggregates together. A board
@@ -36,11 +36,4 @@ export default async function TrackRecordPage({
       <LedgerRecord month={month} selected={selected} league={league} title={`${when.weekday} · ${when.monthDay}`} card={card} units={calendar?.units ?? {}} records={calendar?.records ?? {}} year={year} />
     </div>
   );
-}
-
-function previousDay(iso: string) {
-  const [year, month, day] = iso.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCDate(date.getUTCDate() - 1);
-  return date.toISOString().slice(0, 10);
 }

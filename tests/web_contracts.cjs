@@ -237,12 +237,59 @@ test('current-day record still loads the API and partial failures never manufact
     '@/lib/api':{apiGet:async url=>{requested.push(url);if(url.includes('/day?'))return card;throw new Error('temporary outage');}},
   }).default;
   const html=renderToStaticMarkup(await page({searchParams:Promise.resolve({date:'2026-11-28',league:'fbs'})}));
-  assert.equal(requested.length,3);
   assert.ok(requested.some(url=>url.includes('/day?date=2026-11-28&league=fbs')));
-  assert.equal(shown.card,card); assert.equal(shown.year,null);
+  assert.ok(requested.some(url=>url.includes('/v1/ats?')));
+  assert.ok(requested.some(url=>url.includes('/v1/props/desk?')));
+  assert.equal(shown.card.record_status, card.record_status);
+  assert.equal(shown.card.rows[0].sentence, card.rows[0].sentence);
+  assert.equal(shown.year,null);
   assert.equal(Object.keys(shown.units).length,0);
   assert.ok(html.includes('Some records are temporarily unavailable'));
   assert.equal(shown.card.rows[0].result,'pending');
+});
+
+test('a half-yard published prop does not block the real desk line for that game', async () => {
+  const days=moduleAt('lib/days.ts'); let shown;
+  const page=moduleAt('app/track-record/page.tsx',{
+    'next/link':{default:({children})=>React.createElement('span',{},children)},
+    '@/components/PageHeader':{PageHeader:()=>null},
+    '@/components/LedgerRecord':{LedgerRecord:props=>{shown=props;return null;}},
+    '@/lib/days':{...days,slateToday:()=> '2026-12-03'},
+    '@/lib/api':{apiGet:async url=>{
+      if(url.includes('/day?')) return {record_status:'saved_pregame',rows:[{pick_id:'p1',game_id:'nfl:g',market_id:'rushing_yards',sentence:'Matthew Stafford over 0.5 rushing yards',result:'pending',units:null}],dates:['2026-12-03']};
+      if(url.includes('/calendar?')) return {units:{}};
+      if(url.includes('/year?')) return {year:'2026',days:0,win:0,loss:0,push:0,pending:0,units:0,priced:0,markets:[]};
+      if(url.includes('/v1/ats?')) return {rows:[]};
+      if(url.includes('/v1/props/desk?')) return {calls:[{outcome_id:'o1',game_id:'nfl:g',market_id:'rushing_yards',pick:'Kenneth Walker III over 58.5 rushing yards',player_name:'Kenneth Walker III',book_price:-140,bookmaker:'BetMGM',line:58.5,side:'over',kickoff_utc:'2026-12-04T01:15:00Z'}]};
+      return null;
+    }},
+  }).default;
+  renderToStaticMarkup(await page({searchParams:Promise.resolve({date:'2026-12-03'})}));
+  assert.equal(shown.card.rows.some(row=>/Stafford/.test(row.sentence)), false);
+  assert.ok(shown.card.rows.some(row=>/Kenneth Walker III over 58\.5/.test(row.sentence)));
+});
+
+test('ledger opens on today and fills the selected day from the live board', async () => {
+  const days=moduleAt('lib/days.ts'); let shown; const requested=[];
+  const page=moduleAt('app/track-record/page.tsx',{
+    'next/link':{default:({children})=>React.createElement('span',{},children)},
+    '@/components/PageHeader':{PageHeader:()=>null},
+    '@/components/LedgerRecord':{LedgerRecord:props=>{shown=props;return null;}},
+    '@/lib/days':{...days,slateToday:()=> '2026-12-05'},
+    '@/lib/api':{apiGet:async url=>{
+      requested.push(url);
+      if(url.includes('/day?')) return {record_status:'saved_pregame',rows:[],dates:['2026-12-03','2026-12-04','2026-12-05']};
+      if(url.includes('/calendar?')) return {units:{}};
+      if(url.includes('/year?')) return {year:'2026',days:0,win:0,loss:0,push:0,pending:0,units:0,priced:0,markets:[]};
+      if(url.includes('/v1/ats?')) return {rows:[{game_id:'g1',league_id:'fbs',kickoff_utc:'2026-12-05T18:00:00Z',ats_pick_label:'Buffalo -3.5',ats_side:'home',ats_line:-3.5,home_team:'Buffalo',away_team:'Toledo',home_spread_price:-110,away_spread_price:-110}]};
+      if(url.includes('/v1/props/desk?')) return {calls:[]};
+      return null;
+    }},
+  }).default;
+  renderToStaticMarkup(await page({searchParams:Promise.resolve({})}));
+  assert.equal(shown.selected,'2026-12-05');
+  assert.ok(requested.some(url=>url.includes('/day?date=2026-12-05')));
+  assert.ok(shown.card.rows.some(row=>row.sentence==='Buffalo -3.5'));
 });
 
 test('historical archive display strips any bundled units and identifies unverified provenance', () => {
