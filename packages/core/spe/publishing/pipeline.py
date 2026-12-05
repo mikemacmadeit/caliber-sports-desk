@@ -369,7 +369,7 @@ def _save_batch(market, date, chunk, prior, signature):
     return None, 0
 
 
-def publish_slate(db, date, *, upcoming_only=False):
+def publish_slate(db, date, *, upcoming_only=False, between_batches=None):
     """Score a few games at a time and save. A dropped database connection cannot erase them."""
     from app.queries import games_for_slate
     from spe.props.board_cache import WARM_MARKETS
@@ -391,6 +391,10 @@ def publish_slate(db, date, *, upcoming_only=False):
             if chunk == [] and game_ids:
                 continue
             rows, count = _save_batch(market, date, chunk, collected, signature)
+            # _save_batch has committed or closed its failed transaction. Feed
+            # refreshes must never hold up or roll back an in-flight card write.
+            if between_batches is not None:
+                between_batches()
             if rows is None:
                 failed += 1
                 print(f"publish_slate {date} {market} batch {index}/{len(chunks)} skipped", flush=True)
@@ -402,7 +406,7 @@ def publish_slate(db, date, *, upcoming_only=False):
     return {"rows": saved, "published": published, "failed_batches": failed}
 
 
-def warm_and_publish(db, only_dates=None):
+def warm_and_publish(db, only_dates=None, *, between_batches=None):
     from app.queries import games_for_slate, kickoff_day
 
     games = games_for_slate(db, None, "all")
@@ -417,12 +421,39 @@ def warm_and_publish(db, only_dates=None):
         dates = [today, *[day for day in dates if day != today]]
     published = 0
     for date in dates:
-        published += publish_slate(db, date)["published"]
+        published += publish_slate(db, date, between_batches=between_batches)["published"]
         try:
             db.commit()
         except Exception:
             db.rollback()
     return {"status": "ok", "dates": dates, "published": published, "persisted": True}
+
+
+def _odds_refresh_between_batches(steps, results, errors, *, clock=None):
+    """Keep the scheduled feed cadence while a full publish owns the odds lane."""
+    import time
+    from spe.config import settings
+
+    clock = clock or time.monotonic
+    interval = max(1, int(settings.ingest_odds_interval_sec))
+    last_attempt = clock()
+
+    def refresh():
+        nonlocal last_attempt
+        now = clock()
+        if now - last_attempt < interval:
+            return
+        # Failed polls are bounded by the same cadence as successful polls.
+        last_attempt = now
+        for name in ("production_odds", "production_spreads", "production_ats"):
+            try:
+                results.append(run_step(name, steps[name]))
+            except Exception as exc:
+                # run_step records the failure. Finish other feeds and preserve
+                # publication progress; production_cycle still fails at the end.
+                errors.append(f"{name}: {type(exc).__name__}")
+
+    return refresh
 
 
 def publish_today(db):
@@ -676,7 +707,15 @@ def production_cycle(lane):
             }
             publish_passes = 0
             for name in ODDS_LANE:
-                fn = warm_and_publish if name == "production_publish" and publish_passes else steps[name]
+                if name == "production_publish" and publish_passes:
+                    refresh = _odds_refresh_between_batches(
+                        {**steps, "production_odds": lambda db: ingest_odds_live(db, publish_forecasts=False)},
+                        results, errors,
+                    )
+                    def fn(db):
+                        return warm_and_publish(db, between_batches=refresh)
+                else:
+                    fn = steps[name]
                 if name == "production_publish":
                     publish_passes += 1
                 try:

@@ -10,6 +10,7 @@ This release repairs billing, saved-result identity, published game records, and
 - Refresh the visible schedule and expose independent touchdown access/error states. A spread cannot inherit the probability of another side or line.
 - Run TD input hydration and each league/day in separate processes. Load only relevant player names, preserve started-game picks, retain completed checkpoints, and keep combined-card freshness honest when one league is incomplete.
 - Omit the unused game-wide injury-report map formerly copied into every player's context. Individual availability and teammate/opponent alerts remain. A representative 330-row snapshot fell from 15.60 to 8.34 MB JSON (46.5%); a college-heavy slate saved only 5.9%, so this alone does not bound every large write.
+- During a long production forecast warm, refresh odds, spreads and ATS between committed batches when the existing polling interval has elapsed. Reuse the same provider budgets and deduplication, and avoid rebuilding forecasts inside the price poll. Failed polls retain their failure records and fail the lane after completed publication work is preserved. This bounds the delay by batch completion rather than the entire warm; it does not guarantee a precise five-minute refresh if an individual batch or provider call takes longer.
 
 ## Verification before deployment
 
@@ -17,8 +18,16 @@ This release repairs billing, saved-result identity, published game records, and
 - Follow-up PostgreSQL recovery and TD isolation checks: nine passed. Separate TD isolation and started-pick preservation checks: twelve passed.
 - Web contracts: 58 passed. Desktop/mobile browser tests: 44 passed. Production Next.js build passed.
 - GitHub CI for the initial integrity release: all 1,097 backend tests passed with no skips, plus the web and browser jobs. The follow-up context-size fix passed 60 focused tests before its own CI run.
+- Commit `88b2652` passed all 1,098 backend tests with no skips and the web/browser jobs. The subsequent price-refresh change adds focused cadence, transaction visibility, failure propagation and production-injection coverage.
 - Disposable runtime overlap/recovery check: 120 requests with four worker processes active, zero request failures, p95 293 ms, saved-pick preservation and restore verified. This is a local synthetic check, not production capacity certification.
 - Real local FBS and NFL history/model loads succeeded in a Linux container capped at 512 MiB. Child peak RSS was 283 MiB (FBS) and 222 MiB (NFL). This does not substitute for verifying a complete production TD run.
+
+## Observed production behavior
+
+- The TD run started at 16:36 UTC on December 5 completed successfully in 549 seconds: four FBS picks for December 5 and twelve NFL picks for December 6, with no unavailable games or simulations. It began on `e6b5829`, before the subsequent context-size reduction. Maximum observed cgroup usage was 420.46 MiB within the 512 MiB worker limit.
+- All 177 archived picks for games starting before 16:30 UTC retained the same player/probability checksum after deployment.
+- Six public/account routes returned HTTP 200 without browser JavaScript errors or horizontal overflow on desktop/mobile. Some cold requests still took several seconds; these checks do not establish capacity for heavy public traffic.
+- Production PostgreSQL is on schema `20261205_07`. Point-in-time recovery is available; a hosted restore drill and larger traffic-capacity verification remain separate operational work.
 
 ## Release and rollback
 
