@@ -174,6 +174,21 @@ async function boards(day: string, league: string): Promise<{ spreads: SpreadRow
   return { spreads: ats?.rows ?? [], calls: desk?.calls ?? [] };
 }
 
+/** Fill one day's card from the live ATS board and desk. Always finish this for the open day. */
+export async function completeDayCard(
+  card: LedgerCard | null,
+  day: string,
+  league: string,
+): Promise<LedgerCard | null> {
+  try {
+    const board = await boards(day, league);
+    const completed = await closeFinished(day, completeCard(card, board.spreads, board.calls));
+    return completed.rows?.length ? completed : card;
+  } catch {
+    return card;
+  }
+}
+
 function mark(rows: LedgerRow[]): { units?: number; record?: string } {
   const priced = rows.filter((row) => row.units != null && (row.result === "win" || row.result === "loss" || row.result === "push"));
   if (priced.length) {

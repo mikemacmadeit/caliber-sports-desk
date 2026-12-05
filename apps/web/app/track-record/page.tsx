@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { apiGet } from "@/lib/api";
 import { validDay, validLeague, validMonth, dayParts, slateToday } from "@/lib/days";
 import { completeYear } from "@/lib/fullYear";
-import { marksForMonth } from "@/lib/ledgerMarks";
+import { completeDayCard, marksForMonth } from "@/lib/ledgerMarks";
 
 
 export default async function TrackRecordPage({
@@ -14,7 +14,8 @@ export default async function TrackRecordPage({
 }) {
   const params = await searchParams;
   const league = validLeague(params.league);
-  const selected = validDay(params.date) || previousDay(slateToday());
+  // Open on today's slate day. The calendar is how past days are reached.
+  const selected = validDay(params.date) || slateToday();
   const month = validMonth(params.month) || selected.slice(0, 7);
   const when = dayParts(selected);
   // Keep the API's grades, archive provenance and aggregates together. A board
@@ -24,18 +25,24 @@ export default async function TrackRecordPage({
     apiGet<{ units: Record<string, number>; records?: Record<string, string> }>(`/v1/published/calendar?month=${month}&league=${league}`, 20000).catch(() => null),
     apiGet<YearRecord>(`/v1/published/year?year=${selected.slice(0, 4)}&league=${league}`, 20000).catch(() => null),
   ]);
-  // The month and year overlays fan out over many days. Give them one shared
-  // budget and fall back to the official API numbers, so the page still renders
-  // inside the serverless time limit instead of dropping the connection.
-  const fallbackMarks = { units: (calendar?.units ?? {}) as Record<string, number>, records: {} as Record<string, string>, card: loaded };
-  const dates = loaded?.dates ?? [];
+  // Always finish the open day from the live board. The month and year overlays
+  // fan out over many days, so those stay under a shared budget and fall back
+  // to the official API numbers inside the serverless time limit.
+  const dayCard = await completeDayCard(loaded, selected, league);
+  const fallbackMarks = {
+    units: (calendar?.units ?? {}) as Record<string, number>,
+    records: {} as Record<string, string>,
+    card: dayCard,
+  };
+  const dates = dayCard?.dates ?? loaded?.dates ?? [];
   const [marked, yearRecord] = await Promise.all([
     calendar
-      ? budget(marksForMonth(month, league, calendar.units ?? {}, loaded, selected), fallbackMarks, OVERLAY_BUDGET_MS)
+      ? budget(marksForMonth(month, league, calendar.units ?? {}, dayCard, selected), fallbackMarks, OVERLAY_BUDGET_MS)
       : Promise.resolve(fallbackMarks),
     budget(completeYear(year, dates, league, slateToday()), year, OVERLAY_BUDGET_MS),
   ]);
-  const card = marked.card;
+  // Prefer the selected-day board fill when the month budget falls back empty.
+  const card = marked.card?.rows?.length ? marked.card : dayCard;
 
   return (
     <div className="space-y-8">
@@ -80,11 +87,4 @@ function leagueHref(league: string, date: string, month: string) {
   const params = new URLSearchParams({ date, month });
   if (league !== "all") params.set("league", league);
   return `/track-record?${params}`;
-}
-
-function previousDay(iso: string) {
-  const [year, month, day] = iso.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCDate(date.getUTCDate() - 1);
-  return date.toISOString().slice(0, 10);
 }
