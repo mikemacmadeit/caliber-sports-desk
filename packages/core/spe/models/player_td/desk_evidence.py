@@ -162,7 +162,9 @@ def current_context(db, game_id, player_id, cutoff, *, reconstructed=False, team
         "probability_effect": "not_fitted"} if weather else None),
         "depth": depth_context,
         "nflverse_context": supplement,
-        "availability": latest.get(player_id), "reported_players": latest, "personnel_alerts": personnel,
+        # Retain this player's report and relevant personnel alerts. The complete
+        # report map remains in InjuryEvent; repeating it per player bloats boards.
+        "availability": latest.get(player_id), "personnel_alerts": personnel,
         "missing": ["charted_routes", "individual_coverage_assignments", "verified_coach_role_notes"],
         "note": "Missing reports are unknown. Depth can exclude a documented backup quarterback; weather and NGS do not adjust probability."}
 

@@ -143,3 +143,47 @@ def test_late_nfl_context_not_used_for_earlier_pick():
     row={'kickoff_utc':CUTOFF-timedelta(days=7),'nflverse_context':{'team':{
         'effective_at':CUTOFF-timedelta(days=5),'observed_at':CUTOFF+timedelta(hours=1),'metrics':{'plays':70}}}}
     assert _available(row,'team',CUTOFF) is None
+
+
+def test_player_context_keeps_availability_and_personnel_without_repeating_all_reports(db):
+    import json
+    from spe.config import settings
+    from spe.db.models import InjuryEvent, Player
+    from spe.models.player_td.desk_evidence import current_context
+    from test_publication_pipeline import seed, NOW
+
+    game = seed(db)
+    roster = [
+        ("fbs:pick", "Runner", "RB", "home", "active"),
+        ("fbs:teammate", "Teammate", "WR", "home", "out"),
+        ("fbs:opponent", "Opponent", "LB", "away", "questionable"),
+        ("fbs:healthy", "Healthy", "WR", "home", "active"),
+    ]
+    observed = NOW - timedelta(hours=1)
+    for pid, name, position, team, status in roster:
+        db.add(Player(player_id=pid, name=name, position=position, position_group=position))
+    db.flush()
+    for pid, name, position, team, status in roster:
+        db.add(InjuryEvent(game_id=game.game_id, player_id=pid, designation=status,
+            reported_at=observed, observed_at=observed, effective_at=observed,
+            source="official", confidence=1.0, provider="conference_public",
+            provider_record_id=pid, quality_status="official_public_report"))
+    db.flush()
+    path = settings.parquet_dir / "desk_evidence" / "fbs_rosters.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"players": [
+        {"player_id": pid, "name": name, "position": position, "team_id": team,
+         "observed_at": observed.isoformat()} for pid, name, position, team, status in roster
+    ]}), encoding="utf-8")
+
+    context = current_context(db, game.game_id, "fbs:pick", NOW)
+    assert "reported_players" not in context
+    assert context["availability"]["status"] == "active"
+    assert context["availability"]["source"] == "official"
+    assert context["availability"]["reported_at"] == observed.isoformat()
+    alerts = {item["player_id"]: item for item in context["personnel_alerts"]}
+    assert set(alerts) == {"fbs:teammate", "fbs:opponent"}
+    assert (alerts["fbs:teammate"]["side"], alerts["fbs:teammate"]["status"]) == ("teammate", "out")
+    assert (alerts["fbs:opponent"]["side"], alerts["fbs:opponent"]["status"]) == ("opponent", "questionable")
+    assert "fbs:healthy" not in json.dumps(context)
+    assert db.query(InjuryEvent).count() == len(roster)
