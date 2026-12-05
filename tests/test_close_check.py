@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from spe.models.ats.close_check import CloseLook, close_swap_side
+from spe.models.ats.close_check import CloseLook, apply_close_look, close_swap_side
 
 KICK = datetime(2026, 11, 14, 23, tzinfo=UTC)
 
@@ -52,3 +52,11 @@ def test_one_check_keeps_the_pick():
 
 def test_a_big_gap_is_not_reopened():
     assert close_swap_side(_row(ats_basis="number"), _look()) is None
+    assert close_swap_side(_row(ats_basis="model"), _look()) is None
+
+
+def test_close_override_does_not_keep_positive_support_for_the_opposing_side():
+    row = apply_close_look(_row(model_vs_market=2, ats_cover_margin=2, margin_sigma=14), _look())
+    assert row["ats_side"] == "away"
+    assert row["ats_cover_margin"] == -2
+    assert row["ats_probability"] < .5

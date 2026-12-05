@@ -155,7 +155,7 @@ def close_swap_side(row: dict[str, Any], look: CloseLook) -> str | None:
 
 def apply_close_look(row: dict[str, Any], look: CloseLook) -> dict[str, Any]:
     """Swap a close pick when both checks agree. Started cards are left to the lock."""
-    from spe.models.ats.predict import format_spread_line, grade_displayed_pick
+    from spe.models.ats.predict import format_spread_line, grade_displayed_pick, update_spread_support
 
     other = close_swap_side(row, look)
     if other is None:
@@ -168,6 +168,7 @@ def apply_close_look(row: dict[str, Any], look: CloseLook) -> dict[str, Any]:
     row["ats_line"] = line
     row["ats_pick_label"] = f"{team} {format_spread_line(line)}"
     row["ats_close_swapped"] = True
+    update_spread_support(row)
     sigma = row.get("margin_sigma")
     gap = row.get("model_vs_market")
     if sigma is not None and gap is not None:

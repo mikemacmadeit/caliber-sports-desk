@@ -72,11 +72,16 @@ def test_started_board_and_archive_keep_original_side_line_and_price(db):
 
 def test_capture_uses_displayed_ats_quote_probability_and_same_board_run(db):
     game, payload = board(db)
+    payload["rows"][0].update(ats_basis="model", ats_cover_margin=8,
+        ats_support_contract="selected_side_v1", ats_close_swapped=False, model_vs_market=-8)
     result = capture_ats_predictions(db, NOW, payload=payload)
     assert result["written"] == result["moneylines_published"] == 1
     pred = db.query(AtsPrediction).one()
     assert (pred.side,pred.spread_line,pred.price_american,pred.p_cover) == ("away",6.5,-105,.58)
     assert pred.odds_tick_id is not None
+    assert pred.components["display_selection"]["ats_basis"] == "model"
+    assert pred.components["display_selection"]["ats_support_contract"] == "selected_side_v1"
+    assert pred.components["display_selection"]["ats_close_swapped"] is False
     changed = deepcopy(payload)
     changed["rows"][0].update(ats_side="home", ats_line=-6.5, ats_probability=.7, favored_side="away")
     capture_ats_predictions(db, NOW+timedelta(minutes=1), payload=changed)
@@ -84,6 +89,48 @@ def test_capture_uses_displayed_ats_quote_probability_and_same_board_run(db):
     assert db.query(AtsPrediction).count() == 1
     assert changed["rows"][0]["ats_side"] == "away"
     assert changed["rows"][0]["favored_side"] == "home"
+    assert changed["rows"][0]["ats_published_at"] == NOW.isoformat()
+
+
+@pytest.mark.parametrize("frozen_gap", [8, -8, None])
+def test_retained_support_uses_frozen_model_inputs_and_clears_fresh_swap_flags(db, frozen_gap):
+    from spe.desk.best_bets import spread_shortlist
+    game, payload = board(db)
+    payload["rows"][0].update(model_vs_market=frozen_gap, ats_cover_margin=8)
+    capture_ats_predictions(db, NOW, payload=payload)
+    pred = db.query(AtsPrediction).one()
+    # Existing freezes predate the additional display metadata.
+    legacy = deepcopy(pred.components)
+    for key in ("ats_close_swapped", "ats_support_contract", "model_vs_market"):
+        legacy["display_selection"].pop(key, None)
+    pred.components = legacy
+    db.flush()
+    original = deepcopy(pred.components)
+    fresh = deepcopy(payload)
+    fresh["rows"][0].update(model_vs_market=99, predicted_margin=42,
+        ats_side="home", ats_close_swapped=True, ats_cover_margin=99, pick_edge_points=99)
+    retain_published_choices(db, fresh)
+    kept = fresh["rows"][0]
+    assert kept["ats_side"] == "away" and kept["ats_probability"] == .58
+    assert kept["predicted_margin"] == 4
+    assert kept["model_vs_market"] == frozen_gap
+    assert kept["ats_close_swapped"] is False
+    expected = None if frozen_gap is None else -frozen_gap
+    assert kept["ats_cover_margin"] == expected
+    assert spread_shortlist([kept], date="2026-12-01", now=NOW)[0]["edge_points"] == expected
+    assert pred.components == original
+
+
+def test_retained_original_side_is_graded_after_fresh_opposing_selection(db):
+    game, payload = board(db)
+    capture_ats_predictions(db, NOW, payload=payload)
+    fresh = deepcopy(payload)
+    fresh["rows"][0].update(game_status="final", home_score=28, away_score=24,
+        ats_side="home", ats_line=-6.5, ats_pick_result="miss")
+    retain_published_choices(db, fresh)
+    assert fresh["rows"][0]["ats_side"] == "away"
+    assert fresh["rows"][0]["ats_pick_result"] == "correct"
+    assert db.query(AtsSettlement).count() == 0
 
 
 def test_capture_rejects_wrong_book_line_or_future_observation(db):

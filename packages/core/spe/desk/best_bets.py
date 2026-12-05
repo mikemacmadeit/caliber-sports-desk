@@ -1,13 +1,14 @@
 """Best-bet shortlists from the saved boards.
 
-Spread rank is the points the projection clears the number. The league-wide
-cover rate is not a rank. Price rank is our chance minus the chance in the
-posted number, even when that number is old.
+Spread rank is directional model support for the selected side. Preserved
+selections remain visible even when the model opposed them. Price rank is our
+chance minus the chance in the posted number, even when that number is old.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -44,20 +45,22 @@ def spread_shortlist(
     league: str = "all",
     date: str,
     limit: int | None = None,
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Every spread pick on this day, strongest point edge first."""
-    best: dict[str, tuple[float, dict[str, Any]]] = {}
+    """Supported candidates first, with saved selections retained for their record."""
+    now = now or datetime.now(UTC)
+    best: dict[str, tuple[float | None, dict[str, Any]]] = {}
     for row in rows:
         if not _spread_ok(row, league=league, date=date):
             continue
         edge = _spread_edge(row)
-        if edge is None or edge < MIN_EDGE_POINTS:
+        if (edge is None or edge < MIN_EDGE_POINTS) and not _preserved_spread(row, now):
             continue
         key = _matchup_key(row)
         prior = best.get(key)
-        if prior is None or edge > prior[0]:
+        if prior is None or _spread_rank(edge) > _spread_rank(prior[0]):
             best[key] = (edge, row)
-    ordered = sorted(best.values(), key=lambda item: item[0], reverse=True)
+    ordered = sorted(best.values(), key=lambda item: _spread_rank(item[0]), reverse=True)
     if limit is not None:
         ordered = ordered[:limit]
     return [_spread_card(row, edge) for edge, row in ordered]
@@ -184,11 +187,40 @@ def _spread_ok(row: dict[str, Any], *, league: str, date: str) -> bool:
 
 
 def _spread_edge(row: dict[str, Any]) -> float | None:
+    if row.get("ats_support_contract") == "selected_side_v1":
+        value = row.get("ats_cover_margin")
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value) else None
+    gap, side = row.get("model_vs_market"), row.get("ats_side")
+    if isinstance(gap, (int, float)) and not isinstance(gap, bool) and isfinite(gap) and side in {"home", "away"}:
+        return float(gap) if side == "home" else -float(gap)
     for key in ("ats_cover_margin", "pick_edge_points"):
         value = row.get(key)
-        if isinstance(value, (int, float)):
-            return abs(float(value))
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value):
+            # Old number-side/close-swapped selections stored the magnitude of
+            # the model's support for their opponent. Never call it their edge.
+            if row.get("ats_basis") == "number" or row.get("ats_close_swapped"):
+                return -abs(float(value))
+            if row.get("ats_basis") in {"short_number", "rookie_qb"}:
+                from spe.models.ats.predict import update_spread_support
+                checked = dict(row)
+                update_spread_support(checked)
+                return checked["ats_cover_margin"]
+            return float(value)
     return None
+
+
+def _spread_rank(edge: float | None) -> float:
+    return edge if edge is not None else float("-inf")
+
+
+def _preserved_spread(row: dict[str, Any], now: datetime) -> bool:
+    if (row.get("ats_basis") == "number" or row.get("ats_locked")
+        or row.get("saved_at") or row.get("record_status") or row.get("ats_published_at")
+        or str(row.get("game_status") or "").lower() in {"in_progress", "final", "post"}):
+        return True
+    from spe.db.base import as_utc
+    kickoff = as_utc(row.get("kickoff_utc"))
+    return kickoff is not None and kickoff <= now
 
 
 def _matchup_key(row: dict[str, Any]) -> str:
@@ -198,7 +230,7 @@ def _matchup_key(row: dict[str, Any]) -> str:
     return str(row.get("game_id") or "")
 
 
-def _spread_card(row: dict[str, Any], edge: float) -> dict[str, Any]:
+def _spread_card(row: dict[str, Any], edge: float | None) -> dict[str, Any]:
     from spe.models.ats.predict import grade_displayed_pick
 
     status = str(row.get("game_status") or "").lower() or None
@@ -235,7 +267,7 @@ def _spread_card(row: dict[str, Any], edge: float) -> dict[str, Any]:
         "predicted_margin": row.get("predicted_margin"),
         "pick_market": "spread",
         "ats_pick_result": result,
-        "edge_points": round(edge, 1),
+        "edge_points": None if edge is None else round(edge, 1),
         "book_price": _side_price(row),
         "pick_probability": _cover_chance(row),
     }

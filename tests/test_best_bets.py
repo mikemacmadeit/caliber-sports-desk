@@ -1,4 +1,9 @@
-"""Desk shortlists: point edge on the number, and a price the chance beats."""
+"""Desk shortlists: directional support and preservation of saved selections."""
+
+from copy import deepcopy
+from datetime import UTC, datetime
+
+import pytest
 
 from spe.desk.best_bets import desk_price_cards, price_shortlist, prop_desk_picks, spread_shortlist
 
@@ -40,10 +45,46 @@ def test_spread_shortlist_ranks_the_larger_edge():
             ats_pick_label="Flat +1",
         ),
     ]
-    picked = spread_shortlist(rows, date="2026-11-14")
+    picked = spread_shortlist(rows, date="2026-11-14", now=datetime(2026, 11, 14, 20, tzinfo=UTC))
     assert [row["game_id"] for row in picked] == ["big", "small"]
     assert picked[0]["edge_points"] == 3.2
     assert picked[0]["pick_probability"] == 0.58
+
+
+def test_saved_opposing_pick_stays_visible_without_a_positive_model_edge():
+    original = _spread(ats_basis="number", ats_side="away", ats_team="Toledo", ats_line=-7.5,
+        home_handicap=7.5, ats_pick_label="Toledo -7.5", ats_cover_margin=11.246012855229857,
+        ats_probability=.2637284397336668, game_status="scheduled", saved_at="2026-11-14T22:59:00+00:00")
+    before = deepcopy(original)
+    supported = _spread(game_id="supported", home_team_id="other-home", away_team_id="other-away",
+        ats_basis="model", ats_cover_margin=2)
+    cards = spread_shortlist([original, supported], date="2026-11-14",
+        now=datetime(2026, 11, 14, 23, 2, tzinfo=UTC))
+    assert [row["game_id"] for row in cards] == ["supported", "g1"]
+    saved = cards[1]
+    assert saved["ats_pick_label"] == "Toledo -7.5"
+    assert saved["pick_probability"] == original["ats_probability"]
+    assert saved["edge_points"] == -11.2
+    assert original == before
+
+
+@pytest.mark.parametrize("preserved", [
+    {"game_status": "in_progress"}, {"ats_locked": True},
+    {"ats_published_at": "2026-11-14T18:00:00+00:00"},
+])
+def test_nonpositive_support_keeps_preserved_picks_but_does_not_qualify_new_candidates(preserved):
+    row = _spread(ats_basis="score", ats_cover_margin=-2)
+    now = datetime(2026, 11, 14, 20, tzinfo=UTC)
+    assert spread_shortlist([row], date="2026-11-14", now=now) == []
+    saved = spread_shortlist([{**row, **preserved}], date="2026-11-14", now=now)
+    assert saved[0]["edge_points"] == -2
+
+
+def test_kickoff_keeps_saved_pick_when_status_lags_and_support_is_unknown():
+    row = _spread(ats_cover_margin=None)
+    cards = spread_shortlist([row], date="2026-11-14", now=datetime(2026, 11, 14, 23, 2, tzinfo=UTC))
+    assert cards[0]["ats_pick_label"] == row["ats_pick_label"]
+    assert cards[0]["edge_points"] is None
 
 
 def test_spread_chance_uses_the_cover_not_the_moneyline():

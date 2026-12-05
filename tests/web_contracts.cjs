@@ -42,6 +42,58 @@ function authModule(fetch) {
   }, { fetch, Headers, process: { env: {} } });
 }
 
+test('spread cards describe signed model support without changing saved selections', () => {
+  const {pickTickets, callCopy, spreadSupportLabel} = moduleAt('lib/calls.ts');
+  const saved = {
+    home_team:'Buffalo Bills', away_team:'New York Jets', game_status:'scheduled',
+    ats_side:'home', ats_team:'Buffalo Bills', ats_line:-3.5, home_handicap:-3.5,
+    ats_pick_label:'Buffalo Bills -3.5', ats_basis:'model', ats_cover_margin:8.5,
+  };
+  const original = JSON.stringify(saved);
+  assert.equal(pickTickets(saved).spread.detail, 'Model support: 8.5 pts');
+  assert.match(callCopy(saved).coverSentence, /model puts them 8.5 points past the spread/);
+  assert.equal(JSON.stringify(saved), original);
+  assert.equal(pickTickets({...saved, ats_close_swapped:true,
+    ats_support_contract:'selected_side_v1'}).spread.detail, 'Model support: 8.5 pts');
+  for (const row of [
+    {...saved, ats_basis:'score', ats_cover_margin:-2.5},
+    {...saved, ats_basis:'number', ats_cover_margin:8.5},
+    {...saved, ats_basis:'score', ats_close_swapped:true, ats_cover_margin:2.5},
+    {...saved, ats_basis:'short_number', ats_cover_margin:2.5, model_vs_market:-2.5},
+    {...saved, ats_basis:'rookie_qb', ats_cover_margin:2.5, model_vs_market:-2.5},
+  ]) {
+    const before = JSON.stringify(row);
+    const ticket = pickTickets(row).spread;
+    assert.equal(ticket.detail, 'Model favors opponent');
+    assert.equal(ticket.title, pickTickets(saved).spread.title);
+    assert.equal(ticket.side, saved.ats_side);
+    assert.match(callCopy(row).coverSentence, /model favors the other side/);
+    assert.doesNotMatch(callCopy(row).coverSentence, /past the spread|with the number/);
+    assert.equal(JSON.stringify(row), before);
+  }
+  for (const support of [null, undefined, NaN, Infinity, -Infinity]) {
+    const row = {...saved, ats_cover_margin:support};
+    assert.equal(pickTickets(row).spread.detail, 'Model support unavailable');
+    assert.match(callCopy(row).coverSentence, /model support is unavailable/);
+  }
+  assert.equal(spreadSupportLabel(0), 'No model edge');
+  assert.equal(pickTickets({...saved, ats_basis:'short_number'}).spread.detail, 'Model support unavailable');
+  assert.equal(pickTickets({...saved, ats_basis:'rookie_qb'}).spread.detail, 'Model support unavailable');
+  assert.equal(pickTickets({...saved, game_status:'final', ats_pick_result:'miss'}).spread.detail, 'Missed');
+});
+
+test('published spread cards retain model-opposed picks without advertising a positive edge', () => {
+  const {QualifiedBoard} = moduleAt('components/QualifiedBoard.tsx', {
+    'next/link': ({children, ...props}) => React.createElement('a', props, children),
+  });
+  const row = {game_id:'saved-game', ats_pick_label:'Buffalo Bills -3.5', edge_points:-8.5,
+    game_status:'scheduled', away_team:'New York Jets', home_team:'Buffalo Bills'};
+  const html = renderToStaticMarkup(React.createElement(QualifiedBoard, {spreads:[row], prices:[]}));
+  assert.match(html, /Buffalo Bills -3.5/);
+  assert.match(html, /Model favors opponent/);
+  assert.doesNotMatch(html, /pt edge|Cover by/);
+});
+
 test('origin checks accept the real authority and reject foreign or spoofed forwarded hosts', () => {
   const {allowedOrigin} = moduleAt('lib/requestOrigin.ts', {}, {URL});
   const request = {headers: new Headers({host:'127.0.0.1:3119', origin:'http://127.0.0.1:3119'}),

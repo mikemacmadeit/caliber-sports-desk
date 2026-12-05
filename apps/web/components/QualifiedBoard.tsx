@@ -3,6 +3,7 @@ import { GradedScore } from "@/components/GradedScore";
 import { kickoffParts, marketLabel } from "@/lib/format";
 import { PlayFigures } from "@/components/PlayFigures";
 import { gradedStake } from "@/lib/stake";
+import { spreadSupportLabel } from "@/lib/calls";
 
 export type QualifiedSpread = {
   game_id: string;
@@ -98,7 +99,7 @@ function SpreadCard({ row }: { row: QualifiedSpread }) {
       <GradeBadge mark={mark} />
       <p className={`font-mono text-xs uppercase tracking-wide text-mute ${mark ? "pr-9" : ""}`}>
         Spread{row.league_id ? ` · ${row.league_id}` : ""}
-        {row.edge_points != null ? ` · ${row.edge_points} pt edge` : ""}
+        {row.edge_points != null ? ` · ${spreadSupportLabel(row.edge_points)}` : ""}
       </p>
       <p className="mt-2 font-display text-3xl uppercase leading-none tracking-wide">{row.ats_pick_label}</p>
       <div className="mt-3"><PlayFigures price={row.book_price} chance={row.pick_probability} /></div>

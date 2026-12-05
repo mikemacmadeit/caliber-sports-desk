@@ -151,7 +151,20 @@ def retain_published_choices(db, payload):
     for row in payload.get("rows", []):
         spread = spreads.get(row["game_id"])
         if spread:
-            row.update((spread.components or {}).get("display_selection") or {})
+            display = (spread.components or {}).get("display_selection") or {}
+            row.update(display)
+            row["ats_published_at"] = as_utc(spread.predicted_at).isoformat()
+            # Current calculations must not supply the support or explanation
+            # for a frozen side. Derive view metadata from the original record;
+            # never modify its stored snapshot, selection or settled result.
+            row["model_vs_market"] = spread.model_vs_market
+            row["predicted_margin"] = spread.predicted_margin
+            row["ats_close_swapped"] = bool(display.get("ats_close_swapped"))
+            if spread.model_vs_market is not None and math.isfinite(spread.model_vs_market):
+                row["ats_cover_margin"] = spread.model_vs_market if spread.side == "home" else -spread.model_vs_market
+            elif display.get("ats_support_contract") != "selected_side_v1":
+                row["ats_cover_margin"] = None
+            row["ats_support_contract"] = "selected_side_v1"
         winner = winners.get(row["game_id"])
         if winner:
             snap = winner.snapshot
@@ -161,4 +174,7 @@ def retain_published_choices(db, payload):
             if side in {"home", "away"}:
                 row[f"{side}_moneyline"] = snap.get("book_price")
                 row[f"{side}_moneyline_bookmaker"] = snap.get("bookmaker")
+        if spread or winner:
+            from spe.models.ats.predict import apply_recorded_result
+            apply_recorded_result(row, status=None, home_score=None, away_score=None)
     return payload

@@ -59,7 +59,8 @@ def capture_ats_predictions(session: Session, now: datetime | None = None, *, pa
             skipped += 1
             continue
         display = {k:row.get(k) for k in ("ats_side", "ats_line", "ats_team", "ats_pick_label", "ats_probability",
-            "ats_basis", "ats_cover_margin", "home_handicap", "home_spread_price", "away_spread_price", "sportsbook")}
+            "ats_basis", "ats_cover_margin", "ats_support_contract", "ats_close_swapped", "model_vs_market",
+            "home_handicap", "home_spread_price", "away_spread_price", "sportsbook")}
         home_h = float(line) if side == "home" else -float(line)
         session.add(AtsPrediction(ats_id=new_id(), game_id=game.game_id, league_id=game.league_id,
             home_team_id=game.home_team_id, away_team_id=game.away_team_id, bookmaker_id=tick.bookmaker_id,

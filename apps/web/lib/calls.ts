@@ -15,7 +15,10 @@ export type CallFacts = {
   ats_team?: string | null;
   ats_line?: number | null;
   ats_cover_margin?: number | null;
-  ats_basis?: "score" | "number" | null;
+  ats_basis?: "score" | "model" | "number" | "record" | "rookie_qb" | "short_number" | null;
+  ats_close_swapped?: boolean;
+  ats_support_contract?: string | null;
+  model_vs_market?: number | null;
   home_handicap?: number | null;
   predicted_margin?: number | null;
   predicted_home_score?: number | null;
@@ -28,6 +31,27 @@ export type CallFacts = {
 
 /** A cover inside a point is the model agreeing with the posted number. */
 export const QUIET_COVER = 1;
+
+function spreadSupport(row: CallFacts): number | null {
+  const support = row.ats_cover_margin;
+  if (row.ats_support_contract === "selected_side_v1") {
+    return support != null && Number.isFinite(support) ? support : null;
+  }
+  const gap = row.model_vs_market;
+  if (gap != null && Number.isFinite(gap) && (row.ats_side === "home" || row.ats_side === "away")) {
+    return row.ats_side === "home" ? gap : -gap;
+  }
+  if (support == null || !Number.isFinite(support) || row.ats_basis === "short_number" || row.ats_basis === "rookie_qb") return null;
+  // Legacy overrides stored the size of the model's support for the other side.
+  return row.ats_basis === "number" || row.ats_close_swapped ? -Math.abs(support) : support;
+}
+
+export function spreadSupportLabel(support: number | null | undefined): string {
+  if (support == null || !Number.isFinite(support)) return "Model support unavailable";
+  if (support < 0) return "Model favors opponent";
+  if (support === 0) return "No model edge";
+  return `Model support: ${pointsText(support)} pts`;
+}
 
 export function timesInHundred(p: number | null | undefined): string | null {
   if (p == null || Number.isNaN(p)) return null;
@@ -120,9 +144,7 @@ export function pickTickets(row: CallFacts): PickTickets {
         title: spreadTitle,
         detail: settled
           ? resultWord(row.ats_pick_result, "Covered", "Missed")
-          : row.ats_basis === "score"
-            ? `Cover by ${pointsText(row.ats_cover_margin ?? 0)}`
-            : "With the number",
+          : spreadSupportLabel(spreadSupport(row)),
         side: row.ats_side === "home" || row.ats_side === "away" ? row.ats_side : null,
         mark: line,
         result: settled ? row.ats_pick_result : null,
@@ -196,10 +218,14 @@ export function callCopy(row: CallFacts): {
     return { winSentence, coverSentence: null, loud: false, score };
   }
 
-  const coverSentence =
-    row.ats_basis === "score"
-      ? `${row.ats_pick_label}, our score has them past the number.`
-      : `${row.ats_pick_label}, with the number.`;
+  const support = spreadSupport(row);
+  const coverSentence = support == null
+    ? `${row.ats_pick_label}, model support is unavailable.`
+    : support < 0
+      ? `${row.ats_pick_label}, the model favors the other side by ${pointsText(support)} points.`
+      : support === 0
+        ? `${row.ats_pick_label}, the model shows no edge.`
+        : `${row.ats_pick_label}, the model puts them ${pointsText(support)} points past the spread.`;
   const winSide = row.predicted_margin == null ? null : row.predicted_margin >= 0 ? "home" : "away";
   const split = winSide != null && row.ats_side != null && winSide !== row.ats_side;
   return {

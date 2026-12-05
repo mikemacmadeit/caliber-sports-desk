@@ -54,14 +54,8 @@ def format_spread_line(line: float) -> str:
     return text
 
 
-# Saved margin model, scored on games after its training cutoff through October 2026.
-# NFL model side covered 55.5% of 470 games when it was 1 to 7 points off the number.
-# College model side covered 54.6% of 326 games when it was 1 to 3 points off the
-# number. From 3 to 7 points it was 50.7% of 592, so those stay unpublished.
-# A gap under a point is not a pick in either league.
-# A gap of a touchdown or more names the number's side. The close bands name ours.
-# The number's side is skipped when it is laying points with fewer wins than
-# the opponent. That pick stays on our side.
+# Preserve the existing research eligibility bands. Every newly selected side
+# follows the raw margin model; these thresholds are not a validated edge claim.
 FBS_GRADED_COVER_RATE = 0.524
 SPREAD_MIN_DISAGREEMENT = 7.0
 CLOSE_MIN_DISAGREEMENT = 1.0
@@ -168,7 +162,7 @@ def choose_ats_pick(
 
 
 def _spread_basis(gap: float, league_id: str | None) -> str | None:
-    """score = our side of a close number. number = the posted side of a big gap."""
+    """Keep close-call eligibility separate from the model's large-gap selections."""
     size = abs(gap)
     league = str(league_id or "").lower()
     if league == "nfl" and CLOSE_MIN_DISAGREEMENT <= size < SPREAD_MIN_DISAGREEMENT:
@@ -176,7 +170,7 @@ def _spread_basis(gap: float, league_id: str | None) -> str | None:
     if league == "fbs" and CLOSE_MIN_DISAGREEMENT <= size < FBS_CLOSE_MAX:
         return "score"
     if size >= SPREAD_MIN_DISAGREEMENT:
-        return "number"
+        return "model"
     return None
 
 
@@ -267,23 +261,6 @@ def apply_short_favorite(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def lays_points_with_fewer_wins(row: dict[str, Any]) -> bool:
-    """The named side is laying points and has fewer wins than the opponent."""
-    line = _finite(row.get("ats_line"))
-    if line is None or line >= 0:
-        return False
-    team = row.get("ats_team")
-    if team and team == row.get("home_team"):
-        our_record, opp_record = row.get("home_record"), row.get("away_record")
-    elif team and team == row.get("away_team"):
-        our_record, opp_record = row.get("away_record"), row.get("home_record")
-    else:
-        return False
-    our_wins = record_wins(our_record)
-    opp_wins = record_wins(opp_record)
-    return our_wins is not None and opp_wins is not None and our_wins < opp_wins
-
-
 def choose_spread_pick(
     *,
     predicted_margin: float,
@@ -314,23 +291,6 @@ def choose_spread_pick(
     if basis is None:
         return None
     side = "home" if gap > 0 else "away"
-    if basis == "number":
-        book_side = "away" if side == "home" else "home"
-        book_line = handicap if book_side == "home" else -handicap
-        book_team = home_team if book_side == "home" else away_team
-        if lays_points_with_fewer_wins(
-            {
-                "ats_line": book_line,
-                "ats_team": book_team,
-                "home_team": home_team,
-                "away_team": away_team,
-                "home_record": home_record,
-                "away_record": away_record,
-            }
-        ):
-            basis = "record"
-        else:
-            side = book_side
     line = handicap if side == "home" else -handicap
     team = home_team if side == "home" else away_team
     sigma = _finite(margin_sigma) or 13.0
@@ -341,7 +301,8 @@ def choose_spread_pick(
         "ats_team": team,
         "ats_line": line,
         "ats_pick_label": f"{team} {format_spread_line(line)}",
-        "ats_cover_margin": abs(gap),
+        "ats_cover_margin": gap if side == "home" else -gap,
+        "ats_support_contract": "selected_side_v1",
         "ats_basis": basis,
         "ats_probability": probs["p_home_cover"] if side == "home" else probs["p_away_cover"],
     }
@@ -413,6 +374,17 @@ def _game_has_started(row: dict[str, Any]) -> bool:
 
 def _named_spread(row: dict[str, Any]) -> bool:
     return row.get("ats_side") in {"home", "away"} and bool(row.get("ats_pick_label"))
+
+
+def update_spread_support(row: dict[str, Any]) -> None:
+    """Keep support directional when an existing research override changes sides."""
+    gap = _finite(row.get("model_vs_market"))
+    if gap is None:
+        margin, handicap = _finite(row.get("predicted_margin")), _finite(row.get("home_handicap"))
+        gap = None if margin is None or handicap is None else margin + handicap
+    side = row.get("ats_side")
+    row["ats_cover_margin"] = gap if side == "home" else -gap if side == "away" and gap is not None else None
+    row["ats_support_contract"] = "selected_side_v1"
 
 
 def align_moneyline_with_favorite(row: dict[str, Any]) -> dict[str, Any]:
@@ -499,21 +471,9 @@ def attach_spread_pick(row: dict[str, Any]) -> dict[str, Any]:
     apply_short_favorite(row)
     restore_short_dog_we_liked(row)
     if row.get("ats_basis") in {"rookie_qb", "short_number"} and _named_spread(row):
+        update_spread_support(row)
         if _game_has_started(row):
             row["ats_locked"] = True
-        row["ats_pick_result"] = grade_displayed_pick(
-            status=row.get("game_status"),
-            home_score=row.get("home_score"),
-            away_score=row.get("away_score"),
-            pick_market="spread",
-            favored_side=row.get("ats_side"),
-            home_handicap=row.get("home_handicap"),
-        )
-        return align_moneyline_with_favorite(row)
-    if _game_has_started(row) and (_named_spread(row) or row.get("ats_locked") is True) and not (
-        row.get("ats_basis") == "number" and lays_points_with_fewer_wins(row)
-    ):
-        row["ats_locked"] = True
         row["ats_pick_result"] = grade_displayed_pick(
             status=row.get("game_status"),
             home_score=row.get("home_score"),

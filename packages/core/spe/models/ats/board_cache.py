@@ -110,6 +110,10 @@ def refresh_board(session: Session, path: Path | None = None) -> dict[str, Any]:
     if not (payload.get("rows") or []) and previous and (previous.get("rows") or []):
         return previous
     payload = keep_finished_spreads(previous, payload)
+    if path is None:
+        from spe.publishing.game_records import retain_published_choices
+        # The first shared write must preserve calls already frozen before kickoff.
+        retain_published_choices(session, payload)
     write_board(payload, path)
     if path is None:
         archive_days(session, previous or {})

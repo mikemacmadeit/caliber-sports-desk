@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pandas as pd
+import pytest
 
 from spe.models.ats.board_cache import keep_finished_spreads
 from spe.models.ats.predict import (
@@ -301,7 +302,7 @@ def test_close_games_take_our_side_inside_the_band_that_covered():
     )
 
 
-def test_spread_pick_is_the_side_of_the_number_not_the_winner():
+def test_large_gap_uses_the_model_cover_side():
     # Without a league, a gap under a touchdown is not a spread pick.
     assert (
         choose_spread_pick(
@@ -314,7 +315,7 @@ def test_spread_pick_is_the_side_of_the_number_not_the_winner():
         is None
     )
     # The model has the home team winning by 20 against a 6-point number.
-    # That gap is a touchdown or more, so the pick is the number's side.
+    # A large disagreement must not reverse the model's cover side.
     pick = choose_spread_pick(
         predicted_margin=20.0,
         home_handicap=-6.0,
@@ -323,13 +324,13 @@ def test_spread_pick_is_the_side_of_the_number_not_the_winner():
         away_team="Buffalo Bills",
     )
     assert pick is not None
-    assert pick["ats_side"] == "away"
-    assert pick["ats_pick_label"] == "Buffalo Bills +6"
+    assert pick["ats_side"] == "home"
+    assert pick["ats_pick_label"] == "Kansas City Chiefs -6"
     assert pick["ats_cover_margin"] == 14.0
-    assert pick["ats_basis"] == "number"
+    assert pick["ats_basis"] == "model"
 
 
-def test_a_fewer_win_favorite_stays_on_our_side():
+def test_records_do_not_override_the_model_cover_side():
     rice = choose_spread_pick(
         predicted_margin=1.1,
         home_handicap=-2.5,
@@ -342,7 +343,7 @@ def test_a_fewer_win_favorite_stays_on_our_side():
         away_record="5-5",
     )
     assert rice is not None
-    assert rice["ats_basis"] == "record"
+    assert rice["ats_basis"] == "model"
     assert rice["ats_side"] == "away"
     assert rice["ats_pick_label"] == "Tulane +2.5"
 
@@ -361,7 +362,7 @@ def test_a_fewer_win_favorite_stays_on_our_side():
     assert kansas["ats_side"] == "away"
     assert kansas["ats_pick_label"] == "UCF Knights +5.5"
 
-    # The same gap still follows the number when that favorite has more wins.
+    # Better records also leave the raw cover side unchanged.
     kept = choose_spread_pick(
         predicted_margin=1.1,
         home_handicap=-2.5,
@@ -374,8 +375,41 @@ def test_a_fewer_win_favorite_stays_on_our_side():
         away_record="5-5",
     )
     assert kept is not None
-    assert kept["ats_basis"] == "number"
-    assert kept["ats_pick_label"] == "Rice -2.5"
+    assert kept["ats_basis"] == "model"
+    assert kept["ats_pick_label"] == "Tulane +2.5"
+
+
+@pytest.mark.parametrize("home_is_buffalo", [True, False])
+def test_new_toledo_buffalo_pick_follows_raw_cover_probability_on_either_side(home_is_buffalo):
+    sign = 1 if home_is_buffalo else -1
+    row = attach_spread_pick({
+        "game_status": "scheduled", "league_id": "fbs",
+        "home_team": "Buffalo" if home_is_buffalo else "Toledo",
+        "away_team": "Toledo" if home_is_buffalo else "Buffalo",
+        "home_handicap": 7.5 * sign,
+        "predicted_margin": -5.813098071715522 * sign,
+        "model_vs_market": 11.246012855229857 * sign,
+        "margin_sigma": 17.797340816711845,
+        "pick_market": "straight_up", "favored_side": "away" if home_is_buffalo else "home",
+        "pick_label": "Toledo to win",
+    })
+    assert row["ats_side"] == ("home" if home_is_buffalo else "away")
+    assert row["ats_pick_label"] == "Buffalo +7.5"
+    assert row["ats_basis"] == "model"
+    assert row["ats_probability"] == pytest.approx(.7362715602663332)
+    assert row["ats_cover_margin"] == pytest.approx(11.246012855229857)
+    assert row["pick_label"] == "Toledo to win"
+
+
+@pytest.mark.parametrize("league,gap,eligible", [
+    ("nfl", .99, False), ("nfl", 1, True), ("nfl", 6.99, True), ("nfl", 7, True),
+    ("fbs", .99, False), ("fbs", 1, True), ("fbs", 2.99, True),
+    ("fbs", 3, False), ("fbs", 6.99, False), ("fbs", 7, True),
+])
+def test_spread_eligibility_bands_are_unchanged(league, gap, eligible):
+    pick = choose_spread_pick(predicted_margin=0, home_handicap=0, model_vs_market=gap,
+        margin_sigma=14, home_team="Home", away_team="Away", league_id=league)
+    assert (pick is not None) == eligible
 
 
 def test_a_locked_fewer_win_favorite_is_graded_without_reselection():
@@ -501,8 +535,8 @@ def test_a_rebuild_keeps_all_original_final_selections():
     assert charlotte["ats_pick_result"] == "correct"
 
 
-def test_a_touchdown_gap_takes_the_numbers_side():
-    # The raw model likes Boise by 10 more than a 10.5-point number, so the pick is the dog.
+def test_a_touchdown_gap_keeps_the_raw_model_side():
+    # The stored score is blended; the raw gap supports Boise covering -10.5.
     pick = choose_spread_pick(
         predicted_margin=12.0,
         home_handicap=-10.5,
@@ -513,9 +547,9 @@ def test_a_touchdown_gap_takes_the_numbers_side():
         league_id="fbs",
     )
     assert pick is not None
-    assert pick["ats_side"] == "away"
-    assert pick["ats_pick_label"] == "Oregon State +10.5"
-    assert pick["ats_basis"] == "number"
+    assert pick["ats_side"] == "home"
+    assert pick["ats_pick_label"] == "Boise State -10.5"
+    assert pick["ats_basis"] == "model"
 
     winner = choose_ats_pick(
         predicted_margin=2.0,
@@ -604,6 +638,11 @@ def test_finished_game_grades_the_spread_and_keeps_the_winner():
             "model_vs_market": 8.0,
             "pick_market": "straight_up",
             "pick_label": "Arizona to win",
+            "ats_side": "away",
+            "ats_team": "TCU",
+            "ats_line": 6.0,
+            "ats_pick_label": "TCU +6",
+            "ats_basis": "number",
             "projection_withheld": False,
         }
     )
