@@ -234,6 +234,58 @@ def _saved_card(date: str, league: str | None) -> dict[str, Any] | None:
     return _packaged_day(date, league)
 
 
+_CLOSE_PRICES: dict[str, Any] | None = None
+
+
+def _close_prices() -> dict[str, Any]:
+    """Closing lines for graded picks that were saved with no juice."""
+    global _CLOSE_PRICES
+    if _CLOSE_PRICES is None:
+        path = Path(__file__).resolve().parent / "close_prices.json"
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, json.JSONDecodeError):
+            loaded = {}
+        _CLOSE_PRICES = loaded if isinstance(loaded, dict) else {}
+    return _CLOSE_PRICES
+
+
+def _recover_missing_prices(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Settle a graded spread or moneyline that has no saved price at its recorded close.
+
+    A stored price stays as posted. Blank prices were adding nothing, so winning
+    moneylines were missing from the season units.
+    """
+    known = _close_prices()
+    recovered = []
+    for row in rows:
+        market = str(row.get("market_id") or "")
+        if not (
+            market in {"moneyline", "point_spread"}
+            and row.get("result") in {"win", "loss", "push"}
+            and _recorded_price(row) is None
+        ):
+            recovered.append(row)
+            continue
+        saved = known.get(str(row.get("pick_id") or ""))
+        price = saved.get("book_price") if isinstance(saved, dict) else None
+        if not _has_price(price):
+            recovered.append(row)
+            continue
+        item = dict(row)
+        item["book_price"] = int(price)
+        if saved.get("side") in {"home", "away"}:
+            item["side"] = saved["side"]
+        item["price_source"] = saved.get("price_source") or "espn_close"
+        item["units"] = _units(item.get("result"), item["book_price"])
+        detail = str(item.get("detail") or "")
+        stamp = f"{item['book_price']:+d}"
+        if stamp not in detail:
+            item["detail"] = " · ".join(part for part in (detail, stamp) if part)
+        recovered.append(item)
+    return recovered
+
+
 def ledger_day(db, date: str, league: str | None = None) -> dict[str, Any]:
     """Verified pregame records. A saved card fills picks the database no longer has."""
     props = [r for r in day_picks(db, league, date) if r.get("market_id") != "anytime_td"]
@@ -245,9 +297,7 @@ def ledger_day(db, date: str, league: str | None = None) -> dict[str, Any]:
     saved = _saved_card(date, league)
     if saved:
         rows = _merge_saved(rows, saved["rows"], team_aliases=_ledger_team_aliases(db))
-        return {"date": date, "timezone": "America/Chicago", "league": league or "all",
-                "rows": rows, "summary": _ledger_summary(rows), "record_status": "saved_pregame"}
-    if not rows:
+    elif not rows:
         archive = _packaged_day(date, league)
         if archive:
             # Keep the old display available without inventing evidence of pregame publication.
@@ -256,6 +306,7 @@ def ledger_day(db, date: str, league: str | None = None) -> dict[str, Any]:
             archive["rows"] = [{**r, "units": None} for r in archive["rows"]]
             archive["summary"] = _ledger_summary(archive["rows"])
             return archive
+    rows = _recover_missing_prices(rows)
     return {"date": date, "timezone": "America/Chicago", "league": league or "all",
             "rows": rows, "summary": _ledger_summary(rows), "record_status": "saved_pregame"}
 
@@ -486,7 +537,9 @@ def _ledger_range(db, dates, league, *, spreads, team_aliases, saved_games):
         records = _game_record_sources(published[day], saved_games[day], spreads[day])
         rows = _ledger_rows([], [], records + _scorer_rows(card))
         saved = _saved_card(day, league)
-        result[day] = _merge_saved(rows, saved["rows"], team_aliases=team_aliases) if saved else rows
+        if saved:
+            rows = _merge_saved(rows, saved["rows"], team_aliases=team_aliases)
+        result[day] = _recover_missing_prices(rows)
     return result
 
 

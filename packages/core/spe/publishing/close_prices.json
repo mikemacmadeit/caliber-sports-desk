@@ -1,0 +1,1012 @@
+{
+  "0ba5378e-1e2c-4520-8744-12338b67c419": {
+    "book_price": -105,
+    "price_source": "espn_close",
+    "side": null
+  },
+  "225e2931-465d-411f-a8d2-42fa034f44a9": {
+    "book_price": -204,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "2d2c4d51-6ae3-428e-8d86-a074d5406f6f": {
+    "book_price": -330,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "3f693124-f118-4d18-9af0-41b8e9fb98a2": {
+    "book_price": -500,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "40c971fd-67b6-4fd4-a17a-a854e9a459b2": {
+    "book_price": -170,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "41cf3b44-21c7-469e-a913-ae1457cc2313": {
+    "book_price": 106,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "42b03202-193f-41fb-8f6a-b0dbbe6636cd": {
+    "book_price": -186,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "477dbf55-d3e4-471d-8fd3-af810a156215": {
+    "book_price": 150,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "54a00acb-88cf-4147-99f1-b9c4b99e474c": {
+    "book_price": 113,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "56a63cd6-1748-4a2f-be90-c2da353d643d": {
+    "book_price": -114,
+    "price_source": "espn_close",
+    "side": null
+  },
+  "7878dbd6-0207-41d5-852d-558a299c6bc0": {
+    "book_price": 151,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "8051a501-5889-417e-be22-728b271dfc9e": {
+    "book_price": -202,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "865e332d-3e20-436b-bf1a-681ad78ac28a": {
+    "book_price": -296,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "8e7a46fc-4687-4e09-9b20-78fd5da84f13": {
+    "book_price": -327,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "9542ab22-29cd-4bae-a0c6-f937f927c0f1": {
+    "book_price": 154,
+    "price_source": "espn_close",
+    "side": null
+  },
+  "ad0d2c65-c2b8-4bd8-8c65-c8a2dde7f34f": {
+    "book_price": -359,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "b09d3327-17b0-4da3-b3f4-d42b028227d5": {
+    "book_price": -467,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "b16c26a2-a4a4-4b1e-8449-e06667c5b95a": {
+    "book_price": -275,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "b831ba8a-1ab7-4dc9-9339-3f7c26c08b1e": {
+    "book_price": -266,
+    "price_source": "espn_close",
+    "side": null
+  },
+  "b845d01a-f53e-4c23-bf2c-10272ee7abac": {
+    "book_price": 111,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "cc474a0f-adea-44d3-a6f9-24cae7f82802": {
+    "book_price": -298,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "ced4ffb9-3740-4740-9228-41234e138710": {
+    "book_price": -312,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "ddc3d7c2-cfc1-402c-bd40-0d9b9e91e668": {
+    "book_price": -232,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "e30cd04e-5d01-47d8-a2b6-3c48dbc13fba": {
+    "book_price": -164,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "e7732f0e-196d-4d1f-9501-74323069bb25": {
+    "book_price": -152,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "ef091efa-463d-4a46-a1f8-b62e984fb4ee": {
+    "book_price": -1560,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856746:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856747:spread": {
+    "book_price": -105,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856748:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856749:spread": {
+    "book_price": -108,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856750:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856751:saved:moneyline": {
+    "book_price": -205,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856753:saved:moneyline": {
+    "book_price": -800,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856754:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856755:spread": {
+    "book_price": -108,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856756:saved:moneyline": {
+    "book_price": -410,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856757:saved:moneyline": {
+    "book_price": -500,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856758:saved:moneyline": {
+    "book_price": -650,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856759:saved:moneyline": {
+    "book_price": -258,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856760:saved:moneyline": {
+    "book_price": -8000,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856761:saved:moneyline": {
+    "book_price": -155,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856762:saved:moneyline": {
+    "book_price": -1000,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856763:saved:moneyline": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856764:saved:moneyline": {
+    "book_price": 220,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856765:saved:moneyline": {
+    "book_price": -625,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856865:saved:moneyline": {
+    "book_price": -345,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856866:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856867:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856868:spread": {
+    "book_price": -108,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856869:saved:moneyline": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856870:saved:moneyline": {
+    "book_price": -170,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856871:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856872:saved:moneyline": {
+    "book_price": -355,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401856873:saved:moneyline": {
+    "book_price": -310,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856874:saved:moneyline": {
+    "book_price": -166,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856875:saved:moneyline": {
+    "book_price": -130,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856876:saved:moneyline": {
+    "book_price": -900,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856877:saved:moneyline": {
+    "book_price": -225,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856878:saved:moneyline": {
+    "book_price": -238,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856879:saved:moneyline": {
+    "book_price": -600,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401856880:saved:moneyline": {
+    "book_price": -2100,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858302:saved:moneyline": {
+    "book_price": -2100,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858303:saved:moneyline": {
+    "book_price": -520,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858305:spread": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858306:saved:moneyline": {
+    "book_price": -425,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858307:saved:moneyline": {
+    "book_price": -1450,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858308:saved:moneyline": {
+    "book_price": -135,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858310:spread": {
+    "book_price": -108,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858311:saved:moneyline": {
+    "book_price": -2400,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858312:saved:moneyline": {
+    "book_price": -675,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858313:saved:moneyline": {
+    "book_price": -225,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858314:saved:moneyline": {
+    "book_price": -2400,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858315:saved:moneyline": {
+    "book_price": -380,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858316:saved:moneyline": {
+    "book_price": -285,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858317:saved:moneyline": {
+    "book_price": -125,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858527:spread": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858528:spread": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858529:saved:moneyline": {
+    "book_price": -1350,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858531:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858532:spread": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858534:saved:moneyline": {
+    "book_price": -1050,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858535:spread": {
+    "book_price": -108,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858536:saved:moneyline": {
+    "book_price": -180,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858537:saved:moneyline": {
+    "book_price": -198,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858538:saved:moneyline": {
+    "book_price": -2400,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858539:saved:moneyline": {
+    "book_price": -340,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858540:saved:moneyline": {
+    "book_price": -440,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858541:saved:moneyline": {
+    "book_price": -575,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858542:saved:moneyline": {
+    "book_price": -130,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401858543:saved:moneyline": {
+    "book_price": 154,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401858544:saved:moneyline": {
+    "book_price": -325,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401860918:saved:moneyline": {
+    "book_price": -1650,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401860919:saved:moneyline": {
+    "book_price": -258,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401860920:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401860925:saved:moneyline": {
+    "book_price": -1650,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401860926:saved:moneyline": {
+    "book_price": -1800,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401860927:saved:moneyline": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401860928:saved:moneyline": {
+    "book_price": -278,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401860929:saved:moneyline": {
+    "book_price": -170,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401861969:saved:moneyline": {
+    "book_price": 142,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401862832:spread": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401862833:spread": {
+    "book_price": -105,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401862834:spread": {
+    "book_price": -118,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401862835:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401862836:saved:moneyline": {
+    "book_price": -185,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401862837:saved:moneyline": {
+    "book_price": -155,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401862838:saved:moneyline": {
+    "book_price": -1100,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401862839:saved:moneyline": {
+    "book_price": -270,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401862840:saved:moneyline": {
+    "book_price": -102,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401862841:saved:moneyline": {
+    "book_price": -192,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401862842:saved:moneyline": {
+    "book_price": -850,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401862843:saved:moneyline": {
+    "book_price": -148,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401864541:saved:moneyline": {
+    "book_price": -258,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401864542:saved:moneyline": {
+    "book_price": -395,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401864543:spread": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401864544:saved:moneyline": {
+    "book_price": -245,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401864545:saved:moneyline": {
+    "book_price": -2400,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401864546:saved:moneyline": {
+    "book_price": -278,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401864547:saved:moneyline": {
+    "book_price": -600,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401864548:saved:moneyline": {
+    "book_price": -175,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401864549:saved:moneyline": {
+    "book_price": -410,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401864550:saved:moneyline": {
+    "book_price": -218,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401866468:saved:moneyline": {
+    "book_price": -850,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401866470:saved:moneyline": {
+    "book_price": -258,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401866471:saved:moneyline": {
+    "book_price": -198,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401866472:saved:moneyline": {
+    "book_price": -305,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401866473:saved:moneyline": {
+    "book_price": -180,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401866474:saved:moneyline": {
+    "book_price": -166,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401866475:saved:moneyline": {
+    "book_price": 150,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401869533:saved:moneyline": {
+    "book_price": -120,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869542:saved:moneyline": {
+    "book_price": -850,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869546:saved:moneyline": {
+    "book_price": -170,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869930:saved:moneyline": {
+    "book_price": -166,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869938:saved:moneyline": {
+    "book_price": -625,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869939:saved:moneyline": {
+    "book_price": -185,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869946:spread": {
+    "book_price": -105,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869947:saved:moneyline": {
+    "book_price": -950,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869953:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401869954:saved:moneyline": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869958:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401869959:saved:moneyline": {
+    "book_price": -192,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401870804:saved:moneyline": {
+    "book_price": -170,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401871062:saved:moneyline": {
+    "book_price": -148,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401871063:saved:moneyline": {
+    "book_price": -1100,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401871077:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401871078:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401871080:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401871081:spread": {
+    "book_price": -108,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401871082:saved:moneyline": {
+    "book_price": -520,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401871083:saved:moneyline": {
+    "book_price": -162,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401871101:spread": {
+    "book_price": -108,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401871102:saved:moneyline": {
+    "book_price": -278,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "espn:fbs:401871103:saved:moneyline": {
+    "book_price": -180,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:fbs:401874049:saved:moneyline": {
+    "book_price": -355,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:nfl:401873079:saved:moneyline": {
+    "book_price": -142,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:nfl:401873096:saved:moneyline": {
+    "book_price": -106,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "espn:nfl:401873120:saved:point_spread": {
+    "book_price": -104,
+    "price_source": "espn_close",
+    "side": null
+  },
+  "fca992c3-ef80-427b-b4ac-0d81f19f4998": {
+    "book_price": -1780,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "fd85a47e-c6b2-43e8-b5fa-21c16fd3baa7": {
+    "book_price": -320,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_10_BUF_NYJ:spread": {
+    "book_price": -102,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_10_HOU_CLE:spread": {
+    "book_price": -120,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_10_JAX_TEN:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_10_LA_ARI:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_10_MIA_IND:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_10_MIN_GB:spread": {
+    "book_price": -120,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_10_NE_DET:spread": {
+    "book_price": -120,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_10_PIT_CIN:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_10_SEA_LV:spread": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_10_SF_DAL:spread": {
+    "book_price": -112,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_11_ARI_KC:saved:moneyline": {
+    "book_price": -1400,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_BAL_CAR:saved:moneyline": {
+    "book_price": -135,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_CIN_WAS:saved:moneyline": {
+    "book_price": -290,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_11_JAX_NYG:saved:moneyline": {
+    "book_price": -256,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_11_LV_DEN:saved:moneyline": {
+    "book_price": -660,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_MIA_BUF:saved:moneyline": {
+    "book_price": -1660,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_MIN_SF:saved:moneyline": {
+    "book_price": -198,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_MIN_SF:spread": {
+    "book_price": -115,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_NO_CHI:saved:moneyline": {
+    "book_price": -700,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_NYJ_LAC:saved:moneyline": {
+    "book_price": -167,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_NYJ_LAC:spread": {
+    "book_price": -111,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_PIT_PHI:spread": {
+    "book_price": -114,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_11_TB_DET:saved:moneyline": {
+    "book_price": -219,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_11_TEN_DAL:saved:moneyline": {
+    "book_price": -373,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_ATL_MIN:saved:moneyline": {
+    "book_price": -323,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_BAL_HOU:saved:moneyline": {
+    "book_price": -301,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_CAR_TB:saved:moneyline": {
+    "book_price": -189,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_CHI_DET:saved:moneyline": {
+    "book_price": 108,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_DEN_PIT:saved:moneyline": {
+    "book_price": 202,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_GB_LA:saved:moneyline": {
+    "book_price": -142,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_KC_BUF:saved:moneyline": {
+    "book_price": -163,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_LV_CLE:saved:moneyline": {
+    "book_price": -259,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_NE_LAC:saved:moneyline": {
+    "book_price": -183,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_12_NO_CIN:saved:moneyline": {
+    "book_price": -475,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_NYG_IND:saved:moneyline": {
+    "book_price": -213,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_12_NYJ_MIA:saved:moneyline": {
+    "book_price": 243,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_PHI_DAL:saved:moneyline": {
+    "book_price": -512,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_SEA_SF:saved:moneyline": {
+    "book_price": -101,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_TEN_JAX:saved:moneyline": {
+    "book_price": -980,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_12_WAS_ARI:saved:moneyline": {
+    "book_price": -317,
+    "price_source": "espn_close",
+    "side": "away"
+  },
+  "nfl:2026_13_KC_LA:saved:moneyline": {
+    "book_price": -106,
+    "price_source": "espn_close",
+    "side": "home"
+  },
+  "nfl:2026_14_LAC_LV:saved:point_spread": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": null
+  },
+  "nfl:2026_14_NYG_SEA:saved:point_spread": {
+    "book_price": -110,
+    "price_source": "espn_close",
+    "side": null
+  }
+}
