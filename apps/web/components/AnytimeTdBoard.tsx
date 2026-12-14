@@ -187,7 +187,7 @@ export function AnytimeTdBoard({
           </div>
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
-            {deskPicks.filter(row => !row.locked && (resultFilter === "all" || mainResultFilter(row) === resultFilter)).map((row) => (
+            {deskPicks.filter(row => !row.locked && cardMatchesResultFilter(row, resultFilter)).map((row) => (
               <DeskPickCard key={row.outcome_id} row={row} />
             ))}
           </div>
@@ -239,6 +239,21 @@ function mainResultFilter(row: PropRow): string {
   return "pending";
 }
 
+function alternateResultFilter(row: PropRow): string | null {
+  const alternative = row.decision?.value_candidate;
+  if (!alternative || alternative.player_id === row.player_id) return null;
+  const result = row.decision_results?.value_candidate?.result;
+  if (result === "void") return "void";
+  if (["final", "post"].includes(row.game_status || "") && (result === "scored" || result === "blank")) return result;
+  return "pending";
+}
+
+function cardMatchesResultFilter(row: PropRow, filter: string): boolean {
+  if (filter === "all") return true;
+  if (mainResultFilter(row) === filter) return true;
+  return alternateResultFilter(row) === filter;
+}
+
 function DailyTdResults({ rows, date, filter, onFilter }: { rows: PropRow[]; date: string; filter: string; onFilter: (value: string) => void }) {
   const finals = rows.filter(r => ["final", "post"].includes(r.game_status || ""));
   const wins = finals.filter(r => r.result === "scored").length;
@@ -250,13 +265,17 @@ function DailyTdResults({ rows, date, filter, onFilter }: { rows: PropRow[]; dat
   const alternateWins = finals.filter(r => extraResult(r, "scored")).length;
   const alternateLosses = finals.filter(r => extraResult(r, "blank")).length;
   const alternateVoids = alternatives.filter(r => extraResult(r, "void")).length;
+  const alternatePending = alternatives.length - alternateWins - alternateLosses - alternateVoids;
+  const scored = wins + alternateWins;
+  const noTd = losses + alternateLosses;
+  const open = pending + alternatePending;
+  const voided = voids + alternateVoids;
   return <div className="rounded-xl border border-paper/15 p-3 text-sm" aria-label="Daily touchdown scorer results">
     <p className="text-mute">{date} · Scorer outcomes · not a betting return; includes labelled reruns</p>
-    <p className="mt-1"><span className="font-semibold">Main selections:</span> <span className="text-green-300">{wins} scored</span> · <span className="text-red-300">{losses} no TD</span> · {pending} pending{voids ? ` · ${voids} void` : ""}</p>
-    <p className="mt-1 text-mute"><span className="font-semibold">Alternates:</span> {alternateWins} scored · {alternateLosses} no TD · {alternatives.length - alternateWins - alternateLosses - alternateVoids} pending{alternateVoids ? ` · ${alternateVoids} void` : ""}</p>
+    <p className="mt-1"><span className="text-green-300">{scored} scored</span> · <span className="text-red-300">{noTd} no TD</span> · {open} pending{voided ? ` · ${voided} void` : ""}</p>
     {awaiting ? <p className="mt-1 text-xs text-mute">{awaiting} final games await confirmed participation or box scores.</p> : null}
-    <div className="mt-2 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter main selection results">
-      {[["all", `All ${rows.length}`], ["scored", `Scored ${wins}`], ["blank", `No TD ${losses}`], ["pending", `Pending ${pending}`], ["void", `Void ${voids}`]].map(([value, label]) =>
+    <div className="mt-2 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter the day's scorer outcomes">
+      {[["all", `All ${rows.length + alternatives.length}`], ["scored", `Scored ${scored}`], ["blank", `No TD ${noTd}`], ["pending", `Pending ${open}`], ["void", `Void ${voided}`]].map(([value, label]) =>
         <button key={value} type="button" aria-pressed={filter === value} onClick={() => onFilter(value)} className={`min-h-11 shrink-0 rounded border px-3 py-2 text-xs ${filter === value ? "border-gold bg-gold/10 text-gold" : "border-white/15 text-mute"}`}>{label}</button>)}
     </div>
   </div>;

@@ -174,18 +174,20 @@ const dailyHtml = renderToStaticMarkup(React.createElement(context.exports.TestD
   date:'2026-11-14',filter:'all',onFilter:()=>{},
 }));
 assert.ok(dailyHtml.includes('Scored 1') && dailyHtml.includes('No TD 1'));
-assert.ok(dailyHtml.includes('Main selections:') && dailyHtml.includes('Alternates:') && dailyHtml.includes('not a betting return'));
+assert.ok(dailyHtml.includes('1 scored') && dailyHtml.includes('1 no TD') && dailyHtml.includes('1 pending'));
+assert.ok(!dailyHtml.includes('Main selections:') && !dailyHtml.includes('Alternates:'));
+assert.ok(dailyHtml.includes('not a betting return'));
 assert.ok(dailyHtml.includes('1 final games await'));
 const separateHtml = renderToStaticMarkup(React.createElement(context.exports.TestDaily, {
   rows:[{...base,player_id:'main',result:'blank',game_status:'final',
     decision:{value_candidate:{player_id:'alternate'}},decision_results:{value_candidate:{result:'scored'}}}],
   date:'2026-11-14',filter:'all',onFilter:()=>{},
 }));
-assert.match(separateHtml, /Main selections:<\/span>[\s\S]*?0 scored[\s\S]*?1 no TD/);
-assert.match(separateHtml, /Alternates:<\/span>[\s\S]*?1 scored · 0 no TD/);
-assert.ok(separateHtml.includes('Scored 0') && separateHtml.includes('No TD 1'), 'Main result filters must count the main picks they display');
+assert.match(separateHtml, /1 scored[\s\S]*?1 no TD[\s\S]*?0 pending/);
+assert.ok(!separateHtml.includes('Main selections:') && !separateHtml.includes('Alternates:'));
+assert.ok(separateHtml.includes('All 2') && separateHtml.includes('Scored 1') && separateHtml.includes('No TD 1'), 'Day filters count mains and labelled alternates together');
 assert.ok(!separateHtml.includes('Units') && !separateHtml.includes('hypothetical_unit_profit'), 'Scorer strip must not headline betting returns');
-console.log('Daily summary passed: main and alternate outcomes are distinct; ungraded players and hypothetical returns stay separate.');
+console.log('Daily summary passed: mains and alternates add into one day total; ungraded players and hypothetical returns stay separate.');
 for (const price of [null, undefined, NaN, Infinity, -Infinity, 0, 99, -99]) {
   const unpriced = {...base,game_status:'final',result:'scored',book_price:price};
   const html = renderToStaticMarkup(React.createElement(context.exports.TestHypotheticalReturn,{rows:[unpriced]}));
